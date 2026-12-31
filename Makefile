@@ -8,12 +8,19 @@ LDFLAGS=-s -w
 MINIFY=$(shell which minify)
 
 ALLOW_QUERY_EMBEDDINGS=false
+FUZZTIME?=10s
 
 vulnup:
 	go install golang.org/x/vuln/cmd/govulncheck@latest
 
 vuln:
 	govulncheck -show verbose ./...
+
+fuzz:
+	go test -mod $(GOMOD) -fuzz=FuzzPrepareQueryFTS5 -fuzztime=$(FUZZTIME) ./coarse
+	go test -mod $(GOMOD) -fuzz=FuzzNormalizeAndTokenize -fuzztime=$(FUZZTIME) ./placeholder
+	go test -mod $(GOMOD) -fuzz=FuzzStringBoundsToOrbBounds -fuzztime=$(FUZZTIME) .
+	go test -mod $(GOMOD) -fuzz=FuzzParseLangTag -fuzztime=$(FUZZTIME) ./whosonfirst
 
 cli:
 	go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-index cmd/wof-coarse-geocoder-index/main.go

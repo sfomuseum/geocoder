@@ -32,9 +32,10 @@ Bulk indexing millions of records is dramatically faster without maintaining sec
 
 Before indexing or querying, text passes through `placeholder.Normalize`:
 
-1. **NFKC Unicode normalization** (`golang.org/x/text/unicode/norm`).
-2. **Whitespace trimming**.
-3. **Punctuation replacement**: all Unicode punctuation except straight (`'`) and curly (`’`) apostrophes becomes a space.
+1. **Invalid UTF-8 sanitization**: replaces malformed bytes with `U+FFFD` (`strings.ToValidUTF8`) before NFKC normalization.
+2. **NFKC Unicode normalization** (`golang.org/x/text/unicode/norm`).
+3. **Punctuation replacement & apostrophe folding**: all Unicode punctuation becomes a space, curly apostrophes (`’`) fold to straight apostrophes (`'`), and straight apostrophes are preserved.
+4. **Whitespace collapsing & trimming**: collapses repeated spaces via `strings.Join(strings.Fields(input), " ")` so `Normalize` is idempotent for all byte sequences.
 
 `placeholder.Tokenize` then collapses whitespace, lowercases tokens, and—when the first token starts with a "major-to-minor" script character (Hebrew, Arabic, Korean, Cyrillic, etc.)—reverses the token order to improve FTS5 ranking behavior.
 
@@ -78,18 +79,18 @@ Indexing TGN XML archives runs in two passes:
 ## 4. Query Pipeline (`coarse/geocoder_sql_query.go`)
 
 1. **Query mode selection**:
-   * **Text query** (empty `QueryEmbeddings`): enforces `min_query_length` (2), prepares the FTS5 string via `prepareQuery` (normalizing, stripping non-alphanumeric runes, and appending `*` to the final term for prefix matching; machine tags translate `:` → `_` and `=` → `__` and strip unsafe characters). Joins `tokens_fts → tokens → records` with `WHERE f.token MATCH ?`.
-   * **Vector query** (non-empty `QueryEmbeddings`): JSON-encodes the float32 slice and uses a CTE `WITH vector_matches AS (SELECT rowid, distance FROM embeddings WHERE embedding MATCH ? AND k = ?)` (default `k = 50`), joining `embeddings_records → records`. Note that `k` is applied before outer SQL `WHERE` filters.
-2. **Dynamic joins & filters**: Only joins auxiliary tables (`placetypes_alt`, `ancestors`/`identifiers`, `dates`, `bounds`) when the corresponding filter is present. Filters are collected in a slice and joined with `AND`.
+   * **Text query** (empty `QueryEmbeddings`): enforces `min_query_length` (2 runes via `utf8.RuneCountInString`), prepares the FTS5 string via `prepareQuery` (normalizing, keeping letters/numbers/apostrophes, double-quoting every sanitized term so FTS5 keywords like `AND`/`OR`/`NOT`/`NEAR`, hyphens, and apostrophes are treated as literals, and appending `*` to the final term for prefix matching; machine tags translate `:` → `_`, `=` → `__`, strip unsafe characters, and are double-quoted). Joins `tokens_fts → tokens → records` with `WHERE f.token MATCH ?`.
+   * **Vector query** (non-empty `QueryEmbeddings`): serializes the float32 slice as a little-endian binary BLOB via `geocoder_sql.SerializeFloat32` and uses a CTE `WITH vector_matches AS (SELECT rowid, distance FROM embeddings WHERE embedding MATCH ? AND k = ?)` (default `k = 50`), joining `embeddings_records → records`. Note that `k` is applied before outer SQL `WHERE` filters.
+2. **Dynamic joins & `EXISTS` filters**: `dates` and `source` (`identifiers`) are joined only when requested; `placetypes_alt`, `ancestors`/`identifiers`, and `bounds` use short-circuiting `EXISTS (SELECT 1 FROM ...)` subqueries to avoid row amplification before `GROUP BY r.id`. Filters are collected in a slice and joined with `AND`.
    * `source` escapes SQL `LIKE` wildcards (`\`, `%`, `_`) and uses `ESCAPE '\'`.
    * `lang` / `tag` filter `t.lang` / `t.tag` for text queries and `er.language` / `er.tag` for vector queries.
 3. **Grouping & ranking**: Groups by `r.id` and sorts by:
    1. `is_current` (`1` first, `-1` second, `0` last).
-   2. Relevance (`f.rank` + best token tag priority for text; `vm.distance` for vector).
+   2. Relevance (`MIN(f.rank)` + best token tag priority for text; `MIN(vm.distance)` for vector).
    3. `population_rank DESC`.
    4. Placetype specificity (`microhood`/`neighbourhood` → `borough` → `locality` → … → `country` → `empire`).
-4. **Pagination**: Computes total matches via `COUNT(*) OVER() as total_count` and slices with `LIMIT`/`OFFSET`.
-5. **Hydration (`assignExtraBatch`)**: Across the returned page of GeoJSON `Feature` values, batches lookups into four flat `IN (?, ...)` queries (string identifiers via cache + DB, bounds, alternate placetypes, and ancestor names via `identifiers JOIN records`), then assigns `geocoder:id`, `geocoder:parent_id`, `geocoder:label`, `wof:placetype_alt`, and `bbox` in memory.
+4. **Pagination**: Computes total matches via `COUNT(*) OVER() as total_count` (or skips it with `0 as total_count` when `QueryRequest.OmitTotalCount` is `true`) and slices with `LIMIT`/`OFFSET`.
+5. **Hydration (`assignExtraBatch`)**: Across the returned page of GeoJSON `Feature` values, batches lookups into four flat `IN (?, ...)` queries (string identifiers via cache + DB, bounds, alternate placetypes, and ancestor names via `identifiers JOIN records`), then assigns `geocoder:id`, `geocoder:parent_id`, `geocoder:label` (falling back to `geocoder:name` when there are no ancestors), `wof:placetype_alt`, and `bbox` in memory.
 
 ## 5. HTTP API & Demo UI
 
@@ -103,4 +104,4 @@ Optional client-side vector search loads `wllama.js`, `wllama.wasm`, and `bert-b
 ## 6. Virtual Filesystems (`x/fs` and `x/vfs`)
 
 * **`x/fs`**: Embeds a SQLite database into the binary via `go:embed` and opens it read-only through `modernc.org/sqlite/vfs`.
-* **`x/vfs`**: Implements `fs.FS` (`RemoteHTTPFS`) and `fs.File` / `io.ReaderAt` / `io.Seeker` (`HTTPFile`) using HTTP `HEAD` (for `Content-Length`) and `Range: bytes=...` `GET` requests. If a server ignores `Range` and returns `200 OK`, leading bytes before `off` are discarded before reading into the caller's buffer.
+* **`x/vfs`**: Implements `fs.FS` (`RemoteHTTPFS`) and `fs.File` / `io.ReaderAt` / `io.Seeker` (`HTTPFile`) using HTTP `HEAD` (for `Content-Length`) and `Range: bytes=...` `GET` requests, backed by a bounded LRU cache of 64 KB aligned blocks (`defaultMaxBlocks = 128`). If a server ignores `Range` and returns `200 OK`, leading bytes before `off` are discarded before reading the requested block.

@@ -1,17 +1,21 @@
 BEGIN TRANSACTION;
 
 -- This is deeply unsatisfying. It shouldn't be necessary but it suggests individual WOF records are in multiple repos.
-DELETE FROM ancestors WHERE rowid NOT IN (
-    SELECT MIN(rowid)
-    FROM ancestors
-    GROUP BY record_id, ancestor_id
+DELETE FROM ancestors WHERE EXISTS (
+    SELECT 1
+    FROM ancestors a2
+    WHERE a2.record_id = ancestors.record_id
+      AND a2.ancestor_id = ancestors.ancestor_id
+      AND a2.rowid < ancestors.rowid
 );
 
 -- See above.
-DELETE FROM placetypes_alt WHERE rowid NOT IN (
-    SELECT MIN(rowid)
-    FROM placetypes_alt
-    GROUP BY record_id, placetype
+DELETE FROM placetypes_alt WHERE EXISTS (
+    SELECT 1
+    FROM placetypes_alt p2
+    WHERE p2.record_id = placetypes_alt.record_id
+      AND p2.placetype = placetypes_alt.placetype
+      AND p2.rowid < placetypes_alt.rowid
 );
 
 -- Create indices

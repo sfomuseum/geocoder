@@ -73,10 +73,25 @@ To index a dataset other than Who's On First or TGN:
 
 * **Single SQLite connection (`SetMaxOpenConns(1)`)**: Both `NewSQLGeocoder` and `NewSQLGeocoderWithFS` cap open connections to `1`. SQLite allows only one writer at a time, and limiting connections avoids `SQLITE_BUSY` errors and keeps in-memory `:memory:` databases consistent.
 * **Sequential batch writes in `SQLGeocoder.addRecords`**: Uses a single `*sql.Tx` and prepared statements (`rec_st`, `pt_st`, `anc_st`, `bounds_st`, `date_st`, `tok_st`, `vec_del_st`, `vec_st`, `vrec_st`) in a sequential loop (default `DEFAULT_BATCH_SIZE` is `5000`). Re-indexing a record clears its child rows (`placetypes_alt`, `ancestors`, `bounds`, `tokens`) before re-inserting so updates don't duplicate rows. `bulk_workers` / `BulkWorkers` are retained for API compatibility but unused by the sequential writer.
-* **Bidirectional identifier cache**: `identifier_cache` (`string → int64`) and `identifier_str_cache` (`int64 → string`) are populated on lookup and after batch `tx.Commit()` succeeds (new batch IDs are staged in a transaction-local `pending_ids` map so rollbacks never pollute the caches).
-* **Vector query `k` caveat**: In `SQLGeocoder.Query`, the `sqlite-vec` `vector_matches` CTE selects the top `k` (default `50`) global nearest neighbors *before* outer SQL `WHERE` filters are applied.
+* **Bidirectional identifier cache & hash cache**: `identifier_cache` (`string → int64`) and `identifier_str_cache` (`int64 → string`) are populated on lookup and after batch `tx.Commit()` succeeds (new batch IDs are staged in a transaction-local `pending_ids` map so rollbacks never pollute the caches). `hash_cache` reuses the SHA-256 hash computed in `HasRecordHashChanged` when the record is subsequently written in `addRecords`.
+* **Vector query `k` caveat**: In `SQLGeocoder.Query`, the `sqlite-vec` `vector_matches` CTE selects the top `k` (default `50`) global nearest neighbors *before* outer SQL `WHERE` filters are applied. Vectors are stored and queried as little-endian binary BLOBs via `geocoder_sql.SerializeFloat32`.
 * **Embedded DB filenames (`x/fs`)**: `cmd/wof-coarse-geocoder-query-fs` expects `sfomuseum_arch.db` and `cmd/wof-coarse-geocoder-server-fs` expects `sfomuseum_wof.db`.
 * **Batched query hydration (`assignExtraBatch`)**: `Query` hydrates the returned page using four flat `IN (?, ...)` helper queries (`retrieveStringIdentifiersBatch`, `retrieveBoundsBatch`, `retrievePlacetypesAltBatch`, `retrieveAncestorLabelsBatch`) instead of per-feature N+1 lookups.
 * **Hardcoded Snowflake node**: `coarse/geocoder_sql.go` initializes `snowflake.NewNode(1)`. This is safe for a single writer process, but concurrent writers sharing one database would risk `embeddings_records.id` collisions.
 * **SQLite pragmas**: `NewSQLGeocoder` configures `SYNCHRONOUS=OFF`, `FOREIGN_KEYS=OFF`, `JOURNAL_MODE=MEMORY`, and `TEMP_STORE=MEMORY` for fast bulk indexing. For long-lived mutable databases where crash durability matters, override or tighten these settings.
 * **No build-time CGO requirement**: SQLite and `sqlite-vec` come from `modernc.org/sqlite` (pure Go), which simplifies cross-compilation and embedding.
+
+## Testing & Fuzzing
+
+Run unit tests with the race detector:
+
+```sh
+go test -race ./coarse/... ./http/api/... ./placeholder/... ./whosonfirst/... ./x/tgn/... ./x/vfs/...
+```
+
+Four Go fuzz suites exercise untrusted string parsing and FTS5 query construction (`FuzzPrepareQueryFTS5`, `FuzzNormalizeAndTokenize`, `FuzzStringBoundsToOrbBounds`, and `FuzzParseLangTag`). Run all of them via:
+
+```sh
+make fuzz            # default FUZZTIME=10s per target
+make fuzz FUZZTIME=30s
+```

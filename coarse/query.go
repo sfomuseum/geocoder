@@ -36,4 +36,6 @@ type QueryRequest struct {
 	DateEnds *unix.DateRange `json:"date_ends,omitempty"`
 	// Optional source (identifier prefix) to filter results by.
 	Source string `json:"source,omitempty"`
+	// OmitTotalCount skips the COUNT(*) OVER() window calculation when callers do not need total match counts.
+	OmitTotalCount bool `json:"omit_total_count,omitempty"`
 }

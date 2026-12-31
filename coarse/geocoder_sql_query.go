@@ -2,7 +2,6 @@ package coarse
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/aaronland/go-pagination/countable"
 	"github.com/paulmach/orb"
 	"github.com/paulmach/orb/geojson"
+	geocoder_sql "github.com/sfomuseum/geocoder/coarse/sql"
 	"github.com/sfomuseum/geocoder/placeholder"
 )
 
@@ -29,6 +29,12 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 
 	args := make([]any, 0)
 	sb := strings.Builder{}
+
+	count_expr := "COUNT(*) OVER() as total_count"
+
+	if req.OmitTotalCount {
+		count_expr = "0 as total_count"
+	}
 
 	var query_str string
 
@@ -50,34 +56,25 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 
 		logger = logger.With("query", query_str)
 
-		sb.WriteString("SELECT MIN(f.rank), COUNT(*) OVER() as total_count, r.id, r.parent_id, r.name, r.placetype, r.country, r.is_current, r.latitude, r.longitude, r.inception, r.cessation, r.hierarchies")
+		sb.WriteString(fmt.Sprintf("SELECT MIN(f.rank), %s, r.id, r.parent_id, r.name, r.placetype, r.country, r.is_current, r.latitude, r.longitude, r.inception, r.cessation, r.hierarchies", count_expr))
 		sb.WriteString(" FROM tokens_fts f JOIN tokens t ON t.row_id = f.rowid JOIN records r ON r.id = t.record_id")
 
 	} else {
 
 		logger = logger.With("query embeddings", true)
-		enc_e, err := json.Marshal(req.QueryEmbeddings)
+		enc_e, err := geocoder_sql.SerializeFloat32(req.QueryEmbeddings)
 
 		if err != nil {
-			return nil, nil, fmt.Errorf("Failed to encode embeddings, %w", err)
+			return nil, nil, fmt.Errorf("Failed to serialize embeddings, %w", err)
 		}
 
 		sb.WriteString("WITH vector_matches AS (SELECT rowid, distance FROM embeddings WHERE embedding MATCH ? AND k = ?)")
-		sb.WriteString(" SELECT MIN(vm.distance) AS distance, COUNT(*) OVER() as total_count, r.id, r.parent_id, r.name, r.placetype, r.country, r.is_current, r.latitude, r.longitude, r.inception, r.cessation, r.hierarchies")
+		sb.WriteString(fmt.Sprintf(" SELECT MIN(vm.distance) AS distance, %s, r.id, r.parent_id, r.name, r.placetype, r.country, r.is_current, r.latitude, r.longitude, r.inception, r.cessation, r.hierarchies", count_expr))
 		sb.WriteString(" FROM vector_matches vm JOIN embeddings_records er ON er.id = vm.rowid JOIN records r ON r.id = er.record_id")
 
-		args = append(args, string(enc_e))
+		args = append(args, enc_e)
 		args = append(args, g.vector_query_k)
 
-	}
-
-	if len(req.Placetype) > 0 {
-		sb.WriteString(" LEFT JOIN placetypes_alt p ON r.id = p.record_id")
-	}
-
-	if len(req.BelongsTo) > 0 {
-		sb.WriteString(" LEFT JOIN ancestors a ON r.id = a.record_id")
-		sb.WriteString(" LEFT JOIN identifiers ia ON a.ancestor_id = ia.id")
 	}
 
 	if req.Source != "" {
@@ -86,10 +83,6 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 
 	if req.DateStarts != nil || req.DateEnds != nil {
 		sb.WriteString(" JOIN dates d ON r.id = d.record_id")
-	}
-
-	if req.Bounds != nil {
-		sb.WriteString(" JOIN bounds b ON r.id = b.record_id")
 	}
 
 	// Build up filters in an array rather than using sb.WriteString
@@ -119,16 +112,15 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 			req.Bounds.Min.Y(), req.Bounds.Max.Y(),
 		}
 
-		filters = append(filters, "(b.maxx >= ? AND b.minx <= ? AND b.maxy >= ? AND b.miny <= ?)")
+		filters = append(filters, "EXISTS (SELECT 1 FROM bounds b WHERE b.record_id = r.id AND b.maxx >= ? AND b.minx <= ? AND b.maxy >= ? AND b.miny <= ?)")
 		args = append(args, coords...)
 	}
 
 	if len(req.Placetype) > 0 {
 
-		placeholders := make([]string, len(req.Placetype))
+		str_placeholders := sqlPlaceholders(len(req.Placetype))
 
-		for i, pt := range req.Placetype {
-			placeholders[i] = "?"
+		for _, pt := range req.Placetype {
 			args = append(args, pt)
 		}
 
@@ -138,16 +130,14 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 			args = append(args, pt)
 		}
 
-		str_placeholders := strings.Join(placeholders, ",")
-		filters = append(filters, fmt.Sprintf("(r.placetype IN (%s) OR p.placetype IN (%s))", str_placeholders, str_placeholders))
+		filters = append(filters, fmt.Sprintf("(r.placetype IN (%s) OR EXISTS (SELECT 1 FROM placetypes_alt p WHERE p.record_id = r.id AND p.placetype IN (%s)))", str_placeholders, str_placeholders))
 	}
 
 	if len(req.BelongsTo) > 0 {
 
-		placeholders := make([]string, len(req.BelongsTo))
+		str_placeholders := sqlPlaceholders(len(req.BelongsTo))
 
-		for i, anc_id := range req.BelongsTo {
-			placeholders[i] = "?"
+		for _, anc_id := range req.BelongsTo {
 			args = append(args, anc_id)
 		}
 
@@ -155,8 +145,7 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 			args = append(args, anc_id)
 		}
 
-		str_placeholders := strings.Join(placeholders, ",")
-		filters = append(filters, fmt.Sprintf("(a.ancestor_id IN (%s) OR ia.identifier IN (%s))", str_placeholders, str_placeholders))
+		filters = append(filters, fmt.Sprintf("EXISTS (SELECT 1 FROM ancestors a LEFT JOIN identifiers ia ON a.ancestor_id = ia.id WHERE a.record_id = r.id AND (a.ancestor_id IN (%s) OR ia.identifier IN (%s)))", str_placeholders, str_placeholders))
 	}
 
 	if req.Lang != "" {
@@ -356,7 +345,13 @@ func (g *SQLGeocoder) prepareQuery(input string) string {
 			}
 			return -1
 		}, input)
-		return input
+
+		if input == "" {
+			return ""
+		}
+
+		// Double-quote so hyphens (FTS5 NOT operator) and keywords are treated as literals.
+		return `"` + input + `"`
 	}
 
 	words := strings.Fields(placeholder.Normalize(input))
@@ -370,19 +365,22 @@ func (g *SQLGeocoder) prepareQuery(input string) string {
 	for _, word := range words {
 
 		// Strip characters that disrupt FTS5 syntax (like raw quotes or dashes)
+		// while preserving Unicode letters, digits, combining marks, and apostrophes.
 		clean := strings.Map(func(r rune) rune {
-			// Preserve apostrophes to match placeholder.Normalize indexing behavior
+			// Preserve apostrophes to match placeholder.Normalize indexing behavior.
+			// (Curly apostrophes are already folded to '\'' by Normalize.)
 			if r == '\'' || r == '’' {
 				return r
 			}
 
-			// unicode.IsLetter handles all global alphabets (Greek, Cyrillic, CJK, Arabic, etc.)
-			// unicode.IsNumber handles global digits (0-9, and non-Arabic numeral systems)
-			if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			// unicode.IsLetter handles all global alphabets (Greek, Cyrillic, CJK, Arabic, etc.).
+			// unicode.IsNumber handles global digits (0-9, and non-Arabic numeral systems).
+			// unicode.IsMark preserves combining marks (Arabic/Hebrew diacritics, Indic/Thai
+			// vowel signs, and any accents not precomposed by NFKC).
+			if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) {
 				return r
 			}
 
-			// Keep Unicode letters/numbers if working with global languages
 			return -1
 		}, word)
 
@@ -395,8 +393,13 @@ func (g *SQLGeocoder) prepareQuery(input string) string {
 		return ""
 	}
 
-	lastIdx := len(sanitized) - 1
-	sanitized[lastIdx] = sanitized[lastIdx] + "*"
+	// Quote every term so FTS5 keywords (AND, OR, NOT, NEAR) and apostrophes are treated as literals.
+	for i, term := range sanitized {
+		sanitized[i] = `"` + term + `"`
+	}
+
+	last_idx := len(sanitized) - 1
+	sanitized[last_idx] = sanitized[last_idx] + "*"
 
 	return strings.Join(sanitized, " AND ")
 }

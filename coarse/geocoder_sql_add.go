@@ -156,7 +156,7 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 	case geocoder_sql.SQLiteVecMatroyshkaCompression:
 		vec_q = fmt.Sprintf("INSERT OR REPLACE INTO %s (rowid, embedding) VALUES (?, vec_normalize(vec_slice(?, 0, %d)))", emb_table, geocoder_sql.SQLiteMatroyshkaDimensions)
 	case geocoder_sql.SQLiteVecDefaultCompression:
-		vec_q = fmt.Sprintf("INSERT OR REPLACE INTO %s (rowid, embedding) VALUES (:id, vec_f32(:vector))", emb_table)
+		vec_q = fmt.Sprintf("INSERT OR REPLACE INTO %s (rowid, embedding) VALUES (:id, :vector)", emb_table)
 	default:
 		return fmt.Errorf("Invalid or unsupported compression, '%s'", g.vector_compression)
 	}
@@ -268,10 +268,20 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 			return fmt.Errorf("Failed to marshal hierarchies, %w", err)
 		}
 
-		record_hash, err := rec.Hash()
+		var record_hash string
 
-		if err != nil {
-			return fmt.Errorf("Failed to hash record, %w", err)
+		cached_hash, has_cached_hash := g.hash_cache.LoadAndDelete(rec.Id)
+
+		if has_cached_hash {
+			record_hash = cached_hash.(string)
+		} else {
+			computed_hash, err := rec.Hash()
+
+			if err != nil {
+				return fmt.Errorf("Failed to hash record, %w", err)
+			}
+
+			record_hash = computed_hash
 		}
 
 		var lat float64
@@ -359,10 +369,10 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 
 			for _, v := range rec.VectorEmbeddings {
 				for _, e := range v.Embeddings {
-					enc_e, err := json.Marshal(e.Embeddings)
+					enc_e, err := geocoder_sql.SerializeFloat32(e.Embeddings)
 
 					if err != nil {
-						return fmt.Errorf("Failed to marshal embeddings, %w", err)
+						return fmt.Errorf("Failed to serialize embeddings, %w", err)
 					}
 
 					vrec_id, err := g.uidForVectorRecord(ctx, tx, record_id, v.Model, e.Language, e.Tag)
@@ -379,9 +389,9 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 
 					switch g.vector_compression {
 					case geocoder_sql.SQLiteVecDefaultCompression:
-						_, err = vec_st.ExecContext(ctx, db_sql.Named("id", vrec_id), db_sql.Named("vector", string(enc_e)))
+						_, err = vec_st.ExecContext(ctx, db_sql.Named("id", vrec_id), db_sql.Named("vector", enc_e))
 					default:
-						_, err = vec_st.ExecContext(ctx, vrec_id, string(enc_e))
+						_, err = vec_st.ExecContext(ctx, vrec_id, enc_e)
 					}
 
 					if err != nil {

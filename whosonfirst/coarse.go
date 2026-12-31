@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -150,16 +149,21 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 		}
 
 		lang_tokens := make([]string, 0)
+		seen_tokens := make(map[string]struct{})
 
 		for _, n := range names {
 
 			// To do: Look up ancestors based on language...
 
 			for _, t := range placeholder.Tokenize(n) {
+				_, seen := seen_tokens[t]
 
-				if !slices.Contains(lang_tokens, t) {
-					lang_tokens = append(lang_tokens, t)
+				if seen {
+					continue
 				}
+
+				seen_tokens[t] = struct{}{}
+				lang_tokens = append(lang_tokens, t)
 			}
 
 		}

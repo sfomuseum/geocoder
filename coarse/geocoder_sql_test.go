@@ -388,6 +388,41 @@ func TestSQLGeocoderVectorEmbeddings(t *testing.T) {
 		t.Fatalf("AddRecord failed, %v", err)
 	}
 
+	other_body, err := os.ReadFile("../fixtures/nyc-coarse.json")
+
+	if err != nil {
+		t.Fatalf("Failed to read second fixture, %v", err)
+	}
+
+	var other_rec *Record
+	err = json.Unmarshal(other_body, &other_rec)
+
+	if err != nil {
+		t.Fatalf("Failed to unmarshal second fixture, %v", err)
+	}
+
+	other_embedding := make([]float32, vec.DEFAULT_EMBEDDINGS_DIMENSIONS)
+	other_embedding[1] = 1.0
+
+	other_emb_entry := &Embeddings{
+		Language:   "eng",
+		Tag:        "preferred",
+		Embeddings: other_embedding,
+	}
+
+	other_rec.VectorEmbeddings = []*VectorEmbeddings{
+		{
+			Model:      "test-model",
+			Embeddings: []*Embeddings{other_emb_entry},
+		},
+	}
+
+	err = db.AddRecord(ctx, other_rec)
+
+	if err != nil {
+		t.Fatalf("AddRecord (second) failed, %v", err)
+	}
+
 	err = db.PostIndex(ctx)
 
 	if err != nil {
@@ -412,14 +447,26 @@ func TestSQLGeocoderVectorEmbeddings(t *testing.T) {
 		t.Fatalf("Vector query failed, %v", err)
 	}
 
-	if len(rsp) != 1 {
-		t.Fatalf("Expected 1 vector result, got %d", len(rsp))
+	if len(rsp) != 2 {
+		t.Fatalf("Expected 2 vector results, got %d", len(rsp))
 	}
 
 	got_id := rsp[0].Properties.MustString("geocoder:id", "")
 
 	if got_id != "wof:id=85922583" {
-		t.Fatalf("Expected 'wof:id=85922583', got '%s'", got_id)
+		t.Fatalf("Expected top match 'wof:id=85922583', got '%s'", got_id)
+	}
+
+	first_rank, ok := rsp[0].Properties["geocoder:rank"].(float64)
+
+	if !ok || first_rank != 0.0 {
+		t.Fatalf("Expected exact binary vector match distance 0.0, got %v", rsp[0].Properties["geocoder:rank"])
+	}
+
+	second_rank, ok := rsp[1].Properties["geocoder:rank"].(float64)
+
+	if !ok || second_rank <= first_rank {
+		t.Fatalf("Expected second match distance > %v, got %v", first_rank, rsp[1].Properties["geocoder:rank"])
 	}
 
 	err = db.RemoveRecord(ctx, "wof:id=85922583")
@@ -434,8 +481,14 @@ func TestSQLGeocoderVectorEmbeddings(t *testing.T) {
 		t.Fatalf("Vector query after remove failed, %v", err)
 	}
 
-	if len(rsp_after) != 0 {
-		t.Fatalf("Expected 0 vector results after remove, got %d", len(rsp_after))
+	if len(rsp_after) != 1 {
+		t.Fatalf("Expected 1 vector result after remove, got %d", len(rsp_after))
+	}
+
+	remaining_id := rsp_after[0].Properties.MustString("geocoder:id", "")
+
+	if remaining_id != "wof:id=85977539" {
+		t.Fatalf("Expected remaining match 'wof:id=85977539', got '%s'", remaining_id)
 	}
 }
 
@@ -500,14 +553,26 @@ func TestSQLGeocoderBoundsAndMachineTag(t *testing.T) {
 	sql_gc := db.(*SQLGeocoder)
 	sanitized := sql_gc.prepareQuery(`gn:id="123"*OR(4)`)
 
-	if sanitized != "gn_id__123OR4" {
-		t.Fatalf("Expected 'gn_id__123OR4', got '%s'", sanitized)
+	if sanitized != `"gn_id__123OR4"` {
+		t.Fatalf("Expected %q, got %q", `"gn_id__123OR4"`, sanitized)
 	}
 
 	apostrophe_q := sql_gc.prepareQuery("O'Brien")
 
-	if apostrophe_q != "O'Brien*" {
-		t.Fatalf("Expected \"O'Brien*\", got %q", apostrophe_q)
+	if apostrophe_q != `"O'Brien"*` {
+		t.Fatalf("Expected %q, got %q", `"O'Brien"*`, apostrophe_q)
+	}
+
+	curly_q := sql_gc.prepareQuery("O’Brien")
+
+	if curly_q != `"O'Brien"*` {
+		t.Fatalf("Expected %q for curly apostrophe, got %q", `"O'Brien"*`, curly_q)
+	}
+
+	marks_q := sql_gc.prepareQuery("مُحَمَّد")
+
+	if marks_q != `"مُحَمَّد"*` {
+		t.Fatalf("Expected combining marks to be preserved, got %q", marks_q)
 	}
 
 	// Single-rune CJK query should be rejected (< min_query_length runes)

@@ -71,6 +71,7 @@ type SQLGeocoder struct {
 	bulk_workers         int
 	identifier_cache     *sync.Map
 	identifier_str_cache *sync.Map
+	hash_cache           *sync.Map
 	identifier_counter   int64
 	identifier_mu        *sync.RWMutex
 }
@@ -361,6 +362,7 @@ func NewSQLGeocoderWithOptions(ctx context.Context, opts *NewSQLGeocoderOptions)
 
 	identifier_cache := new(sync.Map)
 	identifier_str_cache := new(sync.Map)
+	hash_cache := new(sync.Map)
 	identifier_mu := new(sync.RWMutex)
 	identifier_counter := int64(0)
 
@@ -377,6 +379,7 @@ func NewSQLGeocoderWithOptions(ctx context.Context, opts *NewSQLGeocoderOptions)
 		bulk_workers:         opts.BulkWorkers,
 		identifier_cache:     identifier_cache,
 		identifier_str_cache: identifier_str_cache,
+		hash_cache:           hash_cache,
 		identifier_counter:   identifier_counter,
 		identifier_mu:        identifier_mu,
 	}
@@ -446,6 +449,7 @@ func (g *SQLGeocoder) HasRecordHashChanged(ctx context.Context, rec *Record) (bo
 	record_id, err := g.retrieveInt64IdentifierDb(ctx, rec.Id)
 
 	if err == db_sql.ErrNoRows {
+		g.hash_cache.Store(rec.Id, compare_hash)
 		return false, true, nil
 	} else if err != nil {
 		return false, false, err
@@ -459,6 +463,7 @@ func (g *SQLGeocoder) HasRecordHashChanged(ctx context.Context, rec *Record) (bo
 
 	switch {
 	case err == db_sql.ErrNoRows:
+		g.hash_cache.Store(rec.Id, compare_hash)
 		return false, true, nil
 	case err != nil:
 		return false, false, err
@@ -467,6 +472,7 @@ func (g *SQLGeocoder) HasRecordHashChanged(ctx context.Context, rec *Record) (bo
 			return true, false, nil
 		}
 
+		g.hash_cache.Store(rec.Id, compare_hash)
 		return true, true, nil
 	}
 }

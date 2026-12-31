@@ -20,23 +20,32 @@ var majorMinor = regexp.MustCompile(`[\x{0591}-\x{07FF}\x{1100}-\x{11FF}\x{3130}
 // Normalize normalises an arbitrary string for tokenisation.  The
 // normalisation pipeline includes:
 //
-//  1. NFKC Unicode normalisation
-//  2. Trimming of whitespace
-//  3. Replacement of punctuation (except apostrophes) with a space
+//  1. Replacing invalid UTF-8 byte sequences with U+FFFD
+//  2. NFKC Unicode normalisation
+//  3. Replacing punctuation with spaces and folding curly apostrophes ('’' → '\'')
+//  4. Collapsing repeated whitespace and trimming leading/trailing spaces
 //
-// The function is idempotent – calling it repeatedly yields the
-// same result – and is suitable for use with any Unicode text.
+// The function is idempotent for all byte sequences – calling it repeatedly
+// yields the exact same result – and is suitable for use with any Unicode text.
 func Normalize(input string) string {
 
-	// 1. Normalise
+	// 1. Sanitize invalid UTF-8 before NFKC so the replacement rune is present
+	//    on the first pass; otherwise norm.NFKC.String can defer decomposition
+	//    of adjacent runes (e.g. "\xf5ٷ") until a second call.
+	input = strings.ToValidUTF8(input, "\uFFFD")
+
+	// 2. Apply NFKC compatibility composition so equivalent forms (full-width
+	//    ASCII, ligatures, decomposed accents) map to one canonical string.
 	input = normalizeNFKC(input)
 
-	// 2. Trim
-	input = strings.TrimSpace(input)
-
-	// 3. Replace punctuation (except apostrophes) with a space
+	// 3. Replace punctuation with spaces while preserving apostrophes. Curly
+	//    apostrophes (U+2019) are folded to straight ASCII apostrophes (U+0027)
+	//    so names entered with typographic quotes match plain-text queries.
 	input = strings.Map(func(r rune) rune {
-		if r == '\'' || r == '’' { // keep apostrophes
+		if r == '’' {
+			return '\''
+		}
+		if r == '\'' {
 			return r
 		}
 		if unicode.IsPunct(r) {
@@ -44,6 +53,11 @@ func Normalize(input string) string {
 		}
 		return r
 	}, input)
+
+	// 4. Collapse runs of whitespace (including spaces just introduced by
+	//    punctuation replacement) and trim the edges so output is canonical
+	//    and Normalize(Normalize(s)) == Normalize(s).
+	input = strings.Join(strings.Fields(input), " ")
 
 	return input
 }
