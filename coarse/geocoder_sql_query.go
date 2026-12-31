@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/aaronland/go-pagination"
 	"github.com/aaronland/go-pagination/countable"
@@ -33,7 +34,7 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 
 	if len(req.QueryEmbeddings) == 0 {
 
-		if len(req.Query) < g.min_query_length {
+		if utf8.RuneCountInString(req.Query) < g.min_query_length {
 			return nil, nil, fmt.Errorf("Query below min query length")
 		}
 
@@ -43,13 +44,13 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 			return nil, nil, fmt.Errorf("empty or invalid search term")
 		}
 
-		if len(query_str) < g.min_query_length {
+		if utf8.RuneCountInString(query_str) < g.min_query_length {
 			return nil, nil, fmt.Errorf("Query below min query length")
 		}
 
 		logger = logger.With("query", query_str)
 
-		sb.WriteString("SELECT f.rank, COUNT(*) OVER() as total_count, r.id, r.parent_id, r.name, r.placetype, r.country, r.is_current, r.latitude, r.longitude, r.inception, r.cessation, r.hierarchies")
+		sb.WriteString("SELECT MIN(f.rank), COUNT(*) OVER() as total_count, r.id, r.parent_id, r.name, r.placetype, r.country, r.is_current, r.latitude, r.longitude, r.inception, r.cessation, r.hierarchies")
 		sb.WriteString(" FROM tokens_fts f JOIN tokens t ON t.row_id = f.rowid JOIN records r ON r.id = t.record_id")
 
 	} else {
@@ -62,7 +63,7 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 		}
 
 		sb.WriteString("WITH vector_matches AS (SELECT rowid, distance FROM embeddings WHERE embedding MATCH ? AND k = ?)")
-		sb.WriteString(" SELECT vm.distance AS distance, COUNT(*) OVER() as total_count, r.id, r.parent_id, r.name, r.placetype, r.country, r.is_current, r.latitude, r.longitude, r.inception, r.cessation, r.hierarchies")
+		sb.WriteString(" SELECT MIN(vm.distance) AS distance, COUNT(*) OVER() as total_count, r.id, r.parent_id, r.name, r.placetype, r.country, r.is_current, r.latitude, r.longitude, r.inception, r.cessation, r.hierarchies")
 		sb.WriteString(" FROM vector_matches vm JOIN embeddings_records er ON er.id = vm.rowid JOIN records r ON r.id = er.record_id")
 
 		args = append(args, string(enc_e))
@@ -219,11 +220,11 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 		) ASC`)
 
 	if len(req.QueryEmbeddings) > 0 {
-		sb.WriteString(`, vm.distance ASC`)
+		sb.WriteString(`, MIN(vm.distance) ASC`)
 	} else {
 
-		sb.WriteString(`, f.rank ASC, MIN(CASE t.tag
-					WHEN 'concordance' THEN 0.5
+		sb.WriteString(`, MIN(f.rank) ASC, MIN(CASE t.tag
+					WHEN 'concordances' THEN 0.5
 					WHEN 'preferred'    THEN 1.0
 					WHEN 'official'    THEN 1.5
 					WHEN 'variant'    THEN 2.0
@@ -256,6 +257,10 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 
 	page := countable.PageFromOptions(pg_opts)
 	per_page := pg_opts.PerPage()
+
+	if per_page <= 0 {
+		return nil, nil, fmt.Errorf("Invalid per-page value: must be >= 1")
+	}
 
 	sb.WriteString(fmt.Sprintf(" LIMIT %d", per_page))
 
@@ -366,6 +371,11 @@ func (g *SQLGeocoder) prepareQuery(input string) string {
 
 		// Strip characters that disrupt FTS5 syntax (like raw quotes or dashes)
 		clean := strings.Map(func(r rune) rune {
+			// Preserve apostrophes to match placeholder.Normalize indexing behavior
+			if r == '\'' || r == '’' {
+				return r
+			}
+
 			// unicode.IsLetter handles all global alphabets (Greek, Cyrillic, CJK, Arabic, etc.)
 			// unicode.IsNumber handles global digits (0-9, and non-Arabic numeral systems)
 			if unicode.IsLetter(r) || unicode.IsNumber(r) {

@@ -503,6 +503,67 @@ func TestSQLGeocoderBoundsAndMachineTag(t *testing.T) {
 	if sanitized != "gn_id__123OR4" {
 		t.Fatalf("Expected 'gn_id__123OR4', got '%s'", sanitized)
 	}
+
+	apostrophe_q := sql_gc.prepareQuery("O'Brien")
+
+	if apostrophe_q != "O'Brien*" {
+		t.Fatalf("Expected \"O'Brien*\", got %q", apostrophe_q)
+	}
+
+	// Single-rune CJK query should be rejected (< min_query_length runes)
+	cjk_req := &QueryRequest{
+		Query: "京",
+	}
+
+	_, _, err = db.Query(ctx, cjk_req, pg_opts)
+
+	if err == nil {
+		t.Fatalf("Expected error for 1-rune query below min_query_length")
+	}
+
+	t.Run("fallback label", func(t *testing.T) {
+		root_rec := &Record{
+			Id:        "test:id=1",
+			ParentId:  "test:id=0",
+			Name:      "Atlantis",
+			Placetype: "country",
+			Country:   "XZ",
+			Centroid:  &orb.Point{0, 0},
+			Bounds:    []orb.Bound{{Min: orb.Point{0, 0}, Max: orb.Point{1, 1}}},
+			IsCurrent: "1",
+			Tokens: map[string]map[string][]string{
+				"eng": {"preferred": {"atlantis"}},
+			},
+		}
+
+		err := db.AddRecord(ctx, root_rec)
+
+		if err != nil {
+			t.Fatalf("Failed to add root record, %v", err)
+		}
+
+		err = db.Flush(ctx)
+
+		if err != nil {
+			t.Fatalf("Failed to flush root record, %v", err)
+		}
+
+		rsp, _, err := db.Query(ctx, &QueryRequest{Query: "Atlantis"}, pg_opts)
+
+		if err != nil {
+			t.Fatalf("Failed to query root record, %v", err)
+		}
+
+		if len(rsp) != 1 {
+			t.Fatalf("Expected 1 result, got %d", len(rsp))
+		}
+
+		got_label := rsp[0].Properties.MustString("geocoder:label", "")
+
+		if got_label != "Atlantis" {
+			t.Fatalf("Expected fallback label 'Atlantis', got '%s'", got_label)
+		}
+	})
 }
 
 func TestSQLGeocoderLabels(t *testing.T) {

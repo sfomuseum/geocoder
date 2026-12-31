@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -96,6 +97,7 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 	q := u.Query()
 
 	vfs_enable := false
+	var vfs_fs_handle *vfs.FS
 
 	switch u.Host {
 	case "sqlite":
@@ -135,6 +137,10 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 				return nil, fmt.Errorf("Missing or empty ?vfs-dbname paramter")
 			}
 
+			if strings.ContainsAny(vfs_dbname, "?&#") || strings.Contains(vfs_dbname, "..") {
+				return nil, fmt.Errorf("Invalid ?vfs-dbname parameter")
+			}
+
 			vfs_timeout := 5
 
 			if q.Has("vfs-timeout") {
@@ -142,7 +148,11 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 				v, err := strconv.Atoi(q.Get("vfs-timeout"))
 
 				if err != nil {
-					return nil, fmt.Errorf("Failed to parse ?vfs-timeout= parameter, %v", err)
+					return nil, fmt.Errorf("Failed to parse ?vfs-timeout= parameter, %w", err)
+				}
+
+				if v <= 0 {
+					return nil, fmt.Errorf("Invalid ?vfs-timeout= value: must be >= 1")
 				}
 
 				vfs_timeout = v
@@ -155,13 +165,15 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 				},
 			}
 
-			vfs_name, _, err := vfs.New(vfs_fs)
+			vfs_name, created_vfs, err := vfs.New(vfs_fs)
 
 			if err != nil {
 				return nil, fmt.Errorf("Failed to derive VFS name, %w", err)
 			}
 
-			dsn := fmt.Sprintf("file:%s?vfs=%s&mode=ro", vfs_dbname, vfs_name)
+			vfs_fs_handle = created_vfs
+
+			dsn := fmt.Sprintf("file:%s?vfs=%s&mode=ro", url.PathEscape(vfs_dbname), vfs_name)
 			enc_dsn := url.QueryEscape(dsn)
 			uri = fmt.Sprintf("sql://sqlite?dsn=%s", enc_dsn)
 
@@ -175,8 +187,24 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 	db, err := sql.OpenWithURI(ctx, uri)
 
 	if err != nil {
+		if vfs_fs_handle != nil {
+			vfs_fs_handle.Close()
+		}
+
 		return nil, fmt.Errorf("Failed to open database connection, %w", err)
 	}
+
+	close_on_err := true
+
+	defer func() {
+		if close_on_err {
+			db.Close()
+
+			if vfs_fs_handle != nil {
+				vfs_fs_handle.Close()
+			}
+		}
+	}()
 
 	db.SetMaxOpenConns(1)
 
@@ -198,21 +226,26 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 		}
 
 		create_tables := true
+		pragmas := []string{
+			"PRAGMA SYNCHRONOUS=OFF",
+			"PRAGMA FOREIGN_KEYS=OFF",
+			"PRAGMA PAGE_SIZE=4096",
+			"PRAGMA CACHE_SIZE=-40000",
+			"PRAGMA JOURNAL_MODE=MEMORY",
+			"PRAGMA TEMP_STORE=MEMORY",
+		}
 
 		if vfs_enable {
 			create_tables = false
+			pragmas = []string{
+				"PRAGMA CACHE_SIZE=-40000",
+				"PRAGMA TEMP_STORE=MEMORY",
+			}
 		}
 
 		db_opts := &sql.ConfigureDatabaseOptions{
 			// https://github.com/pelias/placeholder/blob/master/lib/Database.js
-			Pragma: []string{
-				"PRAGMA SYNCHRONOUS=OFF",
-				"PRAGMA FOREIGN_KEYS=OFF",
-				"PRAGMA PAGE_SIZE=4096",
-				"PRAGMA CACHE_SIZE=-40000",
-				"PRAGMA JOURNAL_MODE=MEMORY",
-				"PRAGMA TEMP_STORE=MEMORY",
-			},
+			Pragma:                  pragmas,
 			CreateTablesIfNecessary: create_tables,
 			Tables:                  to_create,
 		}
@@ -246,10 +279,18 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 
 	opts := &NewSQLGeocoderOptions{
 		Database:    db,
+		VFS:         vfs_fs_handle,
 		BulkWorkers: bulk_workers,
 	}
 
-	return NewSQLGeocoderWithOptions(ctx, opts)
+	gc, err := NewSQLGeocoderWithOptions(ctx, opts)
+
+	if err != nil {
+		return nil, err
+	}
+
+	close_on_err = false
+	return gc, nil
 }
 
 // NewSQLGeocoderWithFS opens db_name from the given fs.FS using a SQLite VFS and returns a SQLGeocoder.
@@ -261,12 +302,26 @@ func NewSQLGeocoderWithFS(ctx context.Context, db_fs fs.FS, db_name string) (Geo
 		return nil, fmt.Errorf("Failed to create VFS, %w", err)
 	}
 
+	close_on_err := true
+
+	defer func() {
+		if close_on_err {
+			vfs_fs.Close()
+		}
+	}()
+
 	dsn := fmt.Sprintf("file:%s?vfs=%s", db_name, vfs_name)
 	db, err := db_sql.Open("sqlite", dsn)
 
 	if err != nil {
 		return nil, fmt.Errorf("Failed to open database, %w", err)
 	}
+
+	defer func() {
+		if close_on_err {
+			db.Close()
+		}
+	}()
 
 	db.SetMaxOpenConns(1)
 
@@ -276,7 +331,14 @@ func NewSQLGeocoderWithFS(ctx context.Context, db_fs fs.FS, db_name string) (Geo
 		BulkWorkers: DEFAULT_BULK_WORKERS,
 	}
 
-	return NewSQLGeocoderWithOptions(ctx, opts)
+	gc, err := NewSQLGeocoderWithOptions(ctx, opts)
+
+	if err != nil {
+		return nil, err
+	}
+
+	close_on_err = false
+	return gc, nil
 }
 
 // NewSQLGeocoderWithOptions validates opts.Database and constructs a SQLGeocoder.
@@ -574,10 +636,18 @@ func (g *SQLGeocoder) tableName(label string) string {
 	return t.Name()
 }
 
-func (g *SQLGeocoder) storeIdentifier(ctx context.Context, tx *db_sql.Tx, id string) (int64, error) {
+func (g *SQLGeocoder) storeIdentifier(ctx context.Context, tx *db_sql.Tx, id string, pending map[string]int64) (int64, error) {
 
 	g.identifier_mu.Lock()
 	defer g.identifier_mu.Unlock()
+
+	if pending != nil {
+		pending_id, ok := pending[id]
+
+		if ok {
+			return pending_id, nil
+		}
+	}
 
 	record_id, err := g.retrieveInt64IdentifierTx(ctx, tx, id)
 
@@ -593,6 +663,11 @@ func (g *SQLGeocoder) storeIdentifier(ctx context.Context, tx *db_sql.Tx, id str
 
 	if err != nil {
 		return 0, fmt.Errorf("Failed to store identifier %s, %w", id, err)
+	}
+
+	if pending != nil {
+		pending[id] = record_id
+		return record_id, nil
 	}
 
 	g.identifier_cache.Store(id, record_id)

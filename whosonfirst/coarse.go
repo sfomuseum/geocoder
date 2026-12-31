@@ -213,34 +213,32 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 
 				// logger.Info("Process name vectors", "lang", lang, "tag", tag)
 
-				names_map := new(sync.Map)
+				seen_names := make(map[string]struct{})
+				names_uniq := make([]string, 0, len(names))
 
 				for _, n := range names {
-
-					_, seen := names_map.LoadOrStore(n, true)
+					_, seen := seen_names[n]
 
 					if seen {
 						continue
 					}
+
+					seen_names[n] = struct{}{}
+					names_uniq = append(names_uniq, n)
 				}
-
-				names_uniq := make([]string, 0)
-
-				names_map.Range(func(k, v any) bool {
-					names_uniq = append(names_uniq, k.(string))
-					return true
-				})
 
 				if len(names_uniq) == 0 {
 					return
 				}
+
+				sort.Strings(names_uniq)
 
 				str_names := strings.Join(names_uniq, " ")
 
 				for _, m := range opts.EmbedderModels {
 
 					emb_id := fmt.Sprintf("%d-%s-%s", id, lang, tag)
-					emb_key := fmt.Sprintf("%s#%s", m, strings.Replace(str_names, " ", "-", -1))
+					emb_key := m + "\x00" + strings.Join(names_uniq, "\x00")
 
 					var v_emb *coarse.VectorEmbeddings
 
@@ -298,6 +296,34 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 		}
 
 		wg.Wait()
+
+		sort.Slice(vectors, func(i, j int) bool {
+			if vectors[i].Model != vectors[j].Model {
+				return vectors[i].Model < vectors[j].Model
+			}
+
+			var lang_i string
+			var tag_i string
+			var lang_j string
+			var tag_j string
+
+			if len(vectors[i].Embeddings) > 0 {
+				lang_i = vectors[i].Embeddings[0].Language
+				tag_i = vectors[i].Embeddings[0].Tag
+			}
+
+			if len(vectors[j].Embeddings) > 0 {
+				lang_j = vectors[j].Embeddings[0].Language
+				tag_j = vectors[j].Embeddings[0].Tag
+			}
+
+			if lang_i != lang_j {
+				return lang_i < lang_j
+			}
+
+			return tag_i < tag_j
+		})
+
 		logger.Debug("Processed names", "vectors", len(vectors), "time", time.Since(t1))
 	}
 

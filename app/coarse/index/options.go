@@ -73,13 +73,27 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 
 	opts.Geocoder = gc
 
+	close_on_err := true
+
+	defer func() {
+		if close_on_err {
+			gc.Close()
+
+			if opts.VectorCache != nil {
+				opts.VectorCache.Close()
+			}
+		}
+	}()
+
+	resolved_iterator_uri := iterator_uri
+
 	if exclude_deprecated || exclude_superseded || exclude_funky {
 
 		exclude_deprecated_path := "properties.edtf:deprecated=.*"
 		exclude_superseded_path := "properties.wof:superseded_by=.*"
 		exclude_funky_path := "properties.mz:is_funky=1"
 
-		u, err := url.Parse(iterator_uri)
+		u, err := url.Parse(resolved_iterator_uri)
 
 		if err != nil {
 			return nil, fmt.Errorf("Failed to parse iterator URI, %w", err)
@@ -117,12 +131,12 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 
 		q.Set("exclude_mode", query.QUERYSET_MODE_ANY)
 		u.RawQuery = q.Encode()
-		iterator_uri = u.String()
+		resolved_iterator_uri = u.String()
 
-		slog.Info("Rewrote iterator URI", "uri", iterator_uri)
+		slog.Info("Rewrote iterator URI", "uri", resolved_iterator_uri)
 	}
 
-	iter, err := iterate.NewIterator(ctx, iterator_uri)
+	iter, err := iterate.NewIterator(ctx, resolved_iterator_uri)
 
 	if err != nil {
 		return nil, fmt.Errorf("Failed to create iterator, %w", err)
@@ -172,5 +186,6 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 	opts.ExcludeNullIsland = exclude_nullisland
 	opts.Verbose = verbose
 
+	close_on_err = false
 	return opts, nil
 }

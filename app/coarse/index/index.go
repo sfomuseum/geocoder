@@ -149,7 +149,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 			return fmt.Errorf("Failed to create new record, %w", err)
 		}
 
-		if opts.ExcludeNullIsland {
+		if opts.ExcludeNullIsland && rec.Centroid != nil {
 
 			if rec.Centroid.Lon() == 0 && rec.Centroid.Lat() == 0 {
 				continue
@@ -172,7 +172,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 				continue
 			}
 
-			if exists && prune {
+			if exists && opts.Prune {
 
 				err := opts.Geocoder.RemoveRecord(ctx, rec.Id)
 

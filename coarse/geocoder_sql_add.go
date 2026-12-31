@@ -56,13 +56,7 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 	t1 := time.Now()
 
 	defer func() {
-
 		tx.Rollback()
-
-		if err != nil && err != db_sql.ErrTxDone {
-			logger.Error("Failed to rollback transaction", "error", err)
-		}
-
 		logger.Debug("Time to bulk index records", "count", records_count, "time", time.Since(t1))
 	}()
 
@@ -76,6 +70,27 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 	}
 
 	defer rec_st.Close()
+
+	child_tables := []string{
+		g.tableName("placetypes_alt"),
+		g.tableName("ancestors"),
+		g.tableName("bounds"),
+		g.tableName("tokens"),
+	}
+
+	child_del_stmts := make([]*db_sql.Stmt, len(child_tables))
+
+	for i, tbl := range child_tables {
+		del_q := fmt.Sprintf("DELETE FROM %s WHERE record_id = ?", tbl)
+		del_st, err := tx.Prepare(del_q)
+
+		if err != nil {
+			return fmt.Errorf("Failed to prepare delete statement for %s, %w", tbl, err)
+		}
+
+		defer del_st.Close()
+		child_del_stmts[i] = del_st
+	}
 
 	pt_stq := fmt.Sprintf("INSERT INTO %s (record_id, placetype) VALUES(?, ?)", g.tableName("placetypes_alt"))
 	pt_st, err := tx.Prepare(pt_stq)
@@ -186,6 +201,8 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 
 	logger.Info("Processing records", "remaining", records_count)
 
+	pending_ids := make(map[string]int64)
+
 	for record_i, rec := range records {
 
 		if ctx.Err() != nil {
@@ -195,13 +212,13 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 		rec_logger := logger.With("counter", fmt.Sprintf("%d/%d", record_i+1, records_count), "id", rec.Id)
 		rec_logger.Debug("Process (add) record")
 
-		record_id, err := g.storeIdentifier(ctx, tx, rec.Id)
+		record_id, err := g.storeIdentifier(ctx, tx, rec.Id, pending_ids)
 
 		if err != nil {
 			return err
 		}
 
-		parent_id, err := g.storeIdentifier(ctx, tx, rec.ParentId)
+		parent_id, err := g.storeIdentifier(ctx, tx, rec.ParentId, pending_ids)
 
 		if err != nil {
 			return err
@@ -221,7 +238,7 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 
 				seen_others[other_id] = struct{}{}
 
-				anc_id, err := g.storeIdentifier(ctx, tx, other_id)
+				anc_id, err := g.storeIdentifier(ctx, tx, other_id, pending_ids)
 
 				if err != nil {
 					rec_logger.Error("Failed to store identifier for other ID", "other", other_id, "error", err)
@@ -234,6 +251,14 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 					seen_ancestors[anc_id] = struct{}{}
 					ancestor_ids = append(ancestor_ids, anc_id)
 				}
+			}
+		}
+
+		for i, del_st := range child_del_stmts {
+			_, err = del_st.ExecContext(ctx, record_id)
+
+			if err != nil {
+				return fmt.Errorf("Failed to clear %s rows for record %d, %w", child_tables[i], record_id, err)
 			}
 		}
 
@@ -377,6 +402,11 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 
 	if err != nil {
 		return fmt.Errorf("Failed to commit transaction, %w", err)
+	}
+
+	for str_id, int_id := range pending_ids {
+		g.identifier_cache.Store(str_id, int_id)
+		g.identifier_str_cache.Store(int_id, str_id)
 	}
 
 	return nil

@@ -73,6 +73,14 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 
 	opts.Geocoder = gc
 
+	close_on_err := true
+
+	defer func() {
+		if close_on_err {
+			gc.Close()
+		}
+	}()
+
 	if embeddings_search {
 
 		embedder, err := embeddings.NewEmbedder32(ctx, embedder_uri)
@@ -102,5 +110,6 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 	opts.Mode = mode
 	opts.Verbose = verbose
 
+	close_on_err = false
 	return opts, nil
 }

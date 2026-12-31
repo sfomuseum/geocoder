@@ -117,16 +117,18 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 		}
 
 		if !ok {
-			return fmt.Errorf("Unable to derive a range for start date.")
+			return fmt.Errorf("Unable to derive a range for end date.")
 		}
 
 		req.DateEnds = ranges
 	}
 
 	if opts.Source != "" {
-		slog.Info("PEW PEW", "source", opts.Source)
 		req.Source = opts.Source
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(opts.QueryTimeout)*time.Second)
+	defer cancel()
 
 	// START OF...
 
@@ -155,9 +157,6 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 	}
 
 	// END OF...
-
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(opts.QueryTimeout)*time.Second)
-	defer cancel()
 
 	// To do: derive options from URI constructor...
 	pg_opts, err := countable.NewCountableOptions()

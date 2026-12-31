@@ -167,9 +167,9 @@ func (g *SQLGeocoder) assignExtraBatch(ctx context.Context, features []*geojson.
 
 	for i, f := range features {
 		name_ids := ancestor_ids_per_feature[i]
+		name := f.Properties.MustString("geocoder:name", "")
 
 		if len(name_ids) > 0 {
-			name := f.Properties.MustString("geocoder:name")
 			labels := []string{name}
 
 			for _, anc_id := range name_ids {
@@ -187,6 +187,8 @@ func (g *SQLGeocoder) assignExtraBatch(ctx context.Context, features []*geojson.
 			}
 
 			f.Properties["geocoder:label"] = strings.Join(labels, ", ")
+		} else if name != "" {
+			f.Properties["geocoder:label"] = name
 		}
 
 		rec_id, ok := f.ID.(int64)

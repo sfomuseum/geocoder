@@ -57,11 +57,15 @@ func Tokenize(input string) []string {
 
 	input = Normalize(input)
 
-	input = strings.Join(strings.Fields(input), " ")
+	fields := strings.Fields(input)
 
-	tokens := strings.Split(input, " ")
+	if len(fields) == 0 {
+		return []string{}
+	}
 
-	for i, t := range tokens {
+	tokens := make([]string, len(fields))
+
+	for i, t := range fields {
 		tokens[i] = strings.ToLower(t)
 	}
 

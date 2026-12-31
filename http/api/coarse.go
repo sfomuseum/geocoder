@@ -54,6 +54,8 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 			return
 		}
 
+		req.Body = http.MaxBytesReader(rsp, req.Body, 1<<20)
+
 		query_req := &coarse.QueryRequest{}
 
 		query, err := sanitize.PostString(req, "query")

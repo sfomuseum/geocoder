@@ -79,7 +79,7 @@ Indexing TGN XML archives runs in two passes:
 
 1. **Query mode selection**:
    * **Text query** (empty `QueryEmbeddings`): enforces `min_query_length` (2), prepares the FTS5 string via `prepareQuery` (normalizing, stripping non-alphanumeric runes, and appending `*` to the final term for prefix matching; machine tags translate `:` → `_` and `=` → `__` and strip unsafe characters). Joins `tokens_fts → tokens → records` with `WHERE f.token MATCH ?`.
-   * **Vector query** (non-empty `QueryEmbeddings`): JSON-encodes the float32 slice and uses a CTE `WITH vector_matches AS (SELECT rowid, distance FROM embeddings WHERE embedding MATCH ? AND k = ?)` (default `k = 50`), joining `embeddings_records → records`.
+   * **Vector query** (non-empty `QueryEmbeddings`): JSON-encodes the float32 slice and uses a CTE `WITH vector_matches AS (SELECT rowid, distance FROM embeddings WHERE embedding MATCH ? AND k = ?)` (default `k = 50`), joining `embeddings_records → records`. Note that `k` is applied before outer SQL `WHERE` filters.
 2. **Dynamic joins & filters**: Only joins auxiliary tables (`placetypes_alt`, `ancestors`/`identifiers`, `dates`, `bounds`) when the corresponding filter is present. Filters are collected in a slice and joined with `AND`.
    * `source` escapes SQL `LIKE` wildcards (`\`, `%`, `_`) and uses `ESCAPE '\'`.
    * `lang` / `tag` filter `t.lang` / `t.tag` for text queries and `er.language` / `er.tag` for vector queries.
