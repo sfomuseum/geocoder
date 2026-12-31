@@ -19,6 +19,10 @@ func (f *RemoteHTTPFS) Open(name string) (fs.File, error) {
 
 	u, err := url.JoinPath(f.BaseURL, name)
 
+	if err != nil {
+		return nil, fmt.Errorf("failed to construct remote URL: %w", err)
+	}
+
 	req, err := http.NewRequest("HEAD", u, nil)
 
 	if err != nil {

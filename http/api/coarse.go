@@ -197,6 +197,7 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 			if err != nil {
 				logger.Error("Failed to parse bounds", "error", err)
 				http.Error(rsp, "Invalid bounds", http.StatusBadRequest)
+				return
 			}
 
 			query_req.Bounds = bounds
@@ -218,7 +219,7 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 
 			if err != nil {
 				logger.Error("Failed to parse date start", "error", err)
-				http.Error(rsp, "Internal server error", http.StatusInternalServerError)
+				http.Error(rsp, "Invalid date range (start)", http.StatusBadRequest)
 				return
 			}
 
@@ -245,7 +246,7 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 
 			if err != nil {
 				logger.Error("Failed to parse date end", "error", err)
-				http.Error(rsp, "Internal server error", http.StatusInternalServerError)
+				http.Error(rsp, "Invalid date range (end)", http.StatusBadRequest)
 				return
 			}
 

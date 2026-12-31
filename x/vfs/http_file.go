@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -15,37 +16,49 @@ type HTTPFile struct {
 	Client   *http.Client
 	fileSize int64
 	fileName string
+	mu       sync.Mutex
 	offset   int64 // Tracking stateful pointer position
 }
 
 // Seek handles cursor movement requests issued by modernc's VFS logic
 func (f *HTTPFile) Seek(offset int64, whence int) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	var next int64
 	switch whence {
 	case io.SeekStart:
-		f.offset = offset
+		next = offset
 	case io.SeekCurrent:
-		f.offset += offset
+		next = f.offset + offset
 	case io.SeekEnd:
-		f.offset = f.fileSize + offset
+		next = f.fileSize + offset
 	default:
 		return 0, errors.New("invalid whence value")
 	}
 
-	if f.offset < 0 {
+	if next < 0 {
 		return 0, errors.New("negative position error")
 	}
+	f.offset = next
 	return f.offset, nil
 }
 
 // Read handles internal sequential block streaming
 func (f *HTTPFile) Read(p []byte) (int, error) {
+	f.mu.Lock()
+	off := f.offset
+	f.mu.Unlock()
 
-	if f.offset >= f.fileSize {
+	if off >= f.fileSize {
 		return 0, io.EOF
 	}
 
-	n, err := f.ReadAt(p, f.offset)
-	f.offset += int64(n)
+	n, err := f.ReadAt(p, off)
+
+	f.mu.Lock()
+	f.offset = off + int64(n)
+	f.mu.Unlock()
 	return n, err
 }
 
@@ -90,6 +103,12 @@ func (f *HTTPFile) ReadAt(p []byte, off int64) (int, error) {
 
 	if rsp.StatusCode != http.StatusPartialContent && rsp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("remote server error status: %d", rsp.StatusCode)
+	}
+
+	if rsp.StatusCode == http.StatusOK && off > 0 {
+		if _, err := io.CopyN(io.Discard, rsp.Body, off); err != nil {
+			return 0, err
+		}
 	}
 
 	bytesToRead := int(endOffset - off + 1)

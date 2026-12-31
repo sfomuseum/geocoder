@@ -6,7 +6,7 @@ require (
 	github.com/aaronland/go-http/v5 v5.1.0
 	github.com/aaronland/go-json-query v0.3.1
 	github.com/aaronland/go-pagination v0.4.0
-	github.com/aaronland/go-roster v1.0.0
+	github.com/aaronland/go-roster/v2 v2.0.0
 	github.com/bwmarrin/snowflake v0.3.0
 	github.com/dgraph-io/ristretto/v2 v2.4.2
 	github.com/netascode/xmldot v0.6.0
@@ -38,7 +38,7 @@ require (
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/ProtonMail/go-crypto v1.1.6 // indirect
 	github.com/aaronland/go-aws/v3 v3.7.4 // indirect
-	github.com/aaronland/go-roster/v2 v2.0.0 // indirect
+	github.com/aaronland/go-roster v1.0.0 // indirect
 	github.com/aaronland/gocloud v1.3.8 // indirect
 	github.com/akrylysov/algnhsa v1.1.0 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -41,7 +40,8 @@ func (g *SQLGeocoder) AddRecord(ctx context.Context, rec *Record) error {
 func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error {
 
 	logger := slog.Default()
-	logger.Debug("Add bulk records", "count", len(records), "workers", g.bulk_workers)
+	records_count := len(records)
+	logger.Debug("Add bulk records", "count", records_count)
 
 	tx, err := g.db.BeginTx(ctx, &db_sql.TxOptions{
 		Isolation: db_sql.LevelDefault,
@@ -62,13 +62,21 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 			logger.Error("Failed to rollback transaction", "error", err)
 		}
 
-		logger.Debug("Time to bulk index records", "count", len(records), "time", time.Since(t1))
+		logger.Debug("Time to bulk index records", "count", records_count, "time", time.Since(t1))
 	}()
 
 	// Prepared statements
 
-	pt_stq := fmt.Sprintf("INSERT INTO %s (record_id, placetype) VALUES(?, ?)", g.tableName("placetypes_alt"))
+	rec_stq := fmt.Sprintf("INSERT OR REPLACE INTO %s (id, parent_id, name, placetype, latitude, longitude, country, inception, cessation, hierarchies, is_current, population_rank, record_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", g.tableName("records"))
+	rec_st, err := tx.Prepare(rec_stq)
 
+	if err != nil {
+		return fmt.Errorf("Failed to prepare records statement, %w", err)
+	}
+
+	defer rec_st.Close()
+
+	pt_stq := fmt.Sprintf("INSERT INTO %s (record_id, placetype) VALUES(?, ?)", g.tableName("placetypes_alt"))
 	pt_st, err := tx.Prepare(pt_stq)
 
 	if err != nil {
@@ -95,6 +103,15 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 
 	defer bounds_st.Close()
 
+	date_stq := fmt.Sprintf("INSERT OR REPLACE INTO %s (record_id, start_outer, start_inner, end_inner, end_outer) VALUES (?, ?, ?, ?, ?)", g.tableName("dates"))
+	date_st, err := tx.Prepare(date_stq)
+
+	if err != nil {
+		return fmt.Errorf("Failed to prepare dates statement, %w", err)
+	}
+
+	defer date_st.Close()
+
 	tok_stq := fmt.Sprintf("INSERT INTO %s (record_id, token, lang, tag) VALUES(?, ?, ?, ?)", g.tableName("tokens"))
 	tok_st, err := tx.Prepare(tok_stq)
 
@@ -105,6 +122,15 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 	defer tok_st.Close()
 
 	emb_table := g.tableName("embeddings")
+
+	vec_del_stq := fmt.Sprintf("DELETE FROM %s WHERE rowid = ?", emb_table)
+	vec_del_st, err := tx.Prepare(vec_del_stq)
+
+	if err != nil {
+		return fmt.Errorf("Failed to prepare vector delete statement, %w", err)
+	}
+
+	defer vec_del_st.Close()
 
 	var vec_q string
 
@@ -128,7 +154,6 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 	defer vec_st.Close()
 
 	vrec_q := fmt.Sprintf("INSERT OR REPLACE INTO %s (id, record_id, model, language, tag) VALUES (?, ?, ?, ?, ?)", g.tableName("embeddings_records"))
-
 	vrec_st, err := tx.Prepare(vrec_q)
 
 	if err != nil {
@@ -136,17 +161,6 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 	}
 
 	defer vrec_st.Close()
-
-	// Set up worker pool
-
-	done_ch := make(chan bool)
-	err_ch := make(chan error)
-
-	throttle := make(chan bool, g.bulk_workers)
-
-	for i := 0; i < g.bulk_workers; i++ {
-		throttle <- true
-	}
 
 	// Calculate current max ID
 
@@ -169,293 +183,192 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 
 	g.identifier_mu.Unlock()
 
-	// Start adding records
-
-	records_count := len(records)
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	logger.Info("Processing records", "remaining", records_count)
 
 	for record_i, rec := range records {
 
-		go func(rec *Record) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 
-			<-throttle
+		rec_logger := logger.With("counter", fmt.Sprintf("%d/%d", record_i+1, records_count), "id", rec.Id)
+		rec_logger.Debug("Process (add) record")
 
-			select {
-			case <-ctx.Done():
-				break
-			default:
-				// pass
-			}
+		record_id, err := g.storeIdentifier(ctx, tx, rec.Id)
 
-			logger := slog.Default()
-			logger = logger.With("counter", fmt.Sprintf("%d/%d", (record_i+1), records_count))
-			logger = logger.With("id", rec.Id)
+		if err != nil {
+			return err
+		}
 
-			logger.Debug("Process (add) record")
+		parent_id, err := g.storeIdentifier(ctx, tx, rec.ParentId)
 
-			t2 := time.Now()
+		if err != nil {
+			return err
+		}
 
-			defer func() {
-				done_ch <- true
-				throttle <- true
-				logger.Debug("Time to add record", "time", time.Since(t2))
-			}()
+		seen_others := make(map[string]struct{})
+		ancestor_ids := make([]int64, 0)
+		seen_ancestors := make(map[int64]struct{})
 
-			//
+		for _, hier := range rec.Hierarchies {
+			for _, other_id := range hier {
+				_, seen := seen_others[other_id]
 
-			record_id, err := g.storeIdentifier(ctx, tx, rec.Id)
-
-			if err != nil {
-				err_ch <- err
-				return
-			}
-
-			logger = logger.With("record id", record_id)
-
-			parent_id, err := g.storeIdentifier(ctx, tx, rec.ParentId)
-
-			if err != nil {
-				err_ch <- err
-				return
-			}
-
-			others := make([]string, 0)
-
-			for _, h := range rec.Hierarchies {
-
-				for _, v := range h {
-
-					if !slices.Contains(others, v) {
-						others = append(others, v)
-					}
+				if seen {
+					continue
 				}
-			}
 
-			for _, other_id := range others {
-				_, err := g.storeIdentifier(ctx, tx, other_id)
+				seen_others[other_id] = struct{}{}
+
+				anc_id, err := g.storeIdentifier(ctx, tx, other_id)
 
 				if err != nil {
-					logger.Error("Failed to store identifier for other ID", "other", other_id, "error", err)
+					rec_logger.Error("Failed to store identifier for other ID", "other", other_id, "error", err)
+					continue
+				}
+
+				_, seen_anc := seen_ancestors[anc_id]
+
+				if !seen_anc {
+					seen_ancestors[anc_id] = struct{}{}
+					ancestor_ids = append(ancestor_ids, anc_id)
 				}
 			}
+		}
 
-			//
+		enc_hierarchies, err := json.Marshal(rec.Hierarchies)
 
-			enc_hierarchies, err := json.Marshal(rec.Hierarchies)
+		if err != nil {
+			return fmt.Errorf("Failed to marshal hierarchies, %w", err)
+		}
+
+		record_hash, err := rec.Hash()
+
+		if err != nil {
+			return fmt.Errorf("Failed to hash record, %w", err)
+		}
+
+		var lat float64
+		var lon float64
+
+		if rec.Centroid != nil {
+			lat = rec.Centroid.Lat()
+			lon = rec.Centroid.Lon()
+		}
+
+		_, err = rec_st.ExecContext(ctx, record_id, parent_id, rec.Name, rec.Placetype, lat, lon, rec.Country, rec.Inception, rec.Cessation, string(enc_hierarchies), rec.IsCurrent, rec.PopulationRank, record_hash)
+
+		if err != nil {
+			rec_logger.Error("Failed to create record row", "error", err)
+			return err
+		}
+
+		for _, pt := range rec.PlacetypeAlt {
+			_, err = pt_st.ExecContext(ctx, record_id, pt)
 
 			if err != nil {
-				err_ch <- fmt.Errorf("Failed to marshal hierarchies, %w", err)
-				return
+				return fmt.Errorf("Failed to execute placetype statement, %w", err)
 			}
+		}
 
-			record_hash, err := rec.Hash()
+		for _, anc_id := range ancestor_ids {
+			_, err = anc_st.ExecContext(ctx, record_id, anc_id)
 
 			if err != nil {
-				err_ch <- fmt.Errorf("Failed to hash record, %w", err)
-				return
+				return fmt.Errorf("Failed to execute ancestors statement, %w", err)
 			}
+		}
 
-			rec_q := fmt.Sprintf("INSERT OR REPLACE INTO %s (id, parent_id, name, placetype, latitude, longitude, country, inception, cessation, hierarchies, is_current, population_rank, record_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", g.tableName("records"))
-
-			_, err = tx.ExecContext(ctx, rec_q, record_id, parent_id, rec.Name, rec.Placetype, rec.Centroid.Lat(), rec.Centroid.Lon(), rec.Country, rec.Inception, rec.Cessation, string(enc_hierarchies), rec.IsCurrent, rec.PopulationRank, record_hash)
+		for _, b := range rec.Bounds {
+			_, err = bounds_st.ExecContext(ctx, b.Min.X(), b.Min.Y(), b.Max.X(), b.Max.Y(), record_id)
 
 			if err != nil {
-				logger.Error("Failed to create record row", "error", err)
-				err_ch <- err
-				return
+				return fmt.Errorf("Failed to execute bounds statement, %w", err)
 			}
+		}
 
-			// Placetypes (alt)
+		start_outer, start_inner, end_inner, end_outer := rec.DateRanges()
 
-			for _, pt := range rec.PlacetypeAlt {
-
-				_, err = pt_st.ExecContext(ctx, record_id, pt)
-
-				if err != nil {
-					err_ch <- fmt.Errorf("Failed to execute placetype statement, %w", err)
-					return
-				}
-			}
-
-			// Ancestors
-
-			ancestors := make([]int64, 0)
-
-			for _, hier := range rec.Hierarchies {
-
-				for _, str_id := range hier {
-
-					id, err := g.retrieveInt64IdentifierTx(ctx, tx, str_id)
-
-					if err != nil {
-						logger.Error("Failed to retrieve identifier", "id", str_id, "error", err)
-						continue
-					}
-
-					if !slices.Contains(ancestors, id) {
-						ancestors = append(ancestors, id)
-					}
-				}
-			}
-
-			for _, id := range ancestors {
-
-				_, err = anc_st.ExecContext(ctx, record_id, id)
-
-				if err != nil {
-					err_ch <- fmt.Errorf("Failed to execute ancestors statement, %w", err)
-					return
-				}
-			}
-
-			// Bounds
-
-			for _, b := range rec.Bounds {
-
-				_, err = bounds_st.ExecContext(ctx, b.Min.X(), b.Min.Y(), b.Max.X(), b.Max.Y(), record_id)
-
-				if err != nil {
-					err_ch <- fmt.Errorf("Failed to execute bounds statement, %w", err)
-					return
-				}
-			}
-
-			// Dates
-
-			start_outer, start_inner, end_inner, end_outer := rec.DateRanges()
-
-			date_fields := []string{
-				"record_id",
-			}
-
-			date_args := []any{
-				record_id,
-			}
+		if start_outer != nil || start_inner != nil || end_inner != nil || end_outer != nil {
+			var so db_sql.NullInt64
+			var si db_sql.NullInt64
+			var ei db_sql.NullInt64
+			var eo db_sql.NullInt64
 
 			if start_outer != nil {
-				date_fields = append(date_fields, "start_outer")
-				date_args = append(date_args, start_outer.Unix())
+				so = db_sql.NullInt64{Int64: start_outer.Unix(), Valid: true}
 			}
 
 			if start_inner != nil {
-				date_fields = append(date_fields, "start_inner")
-				date_args = append(date_args, start_inner.Unix())
+				si = db_sql.NullInt64{Int64: start_inner.Unix(), Valid: true}
 			}
 
 			if end_inner != nil {
-				date_fields = append(date_fields, "end_inner")
-				date_args = append(date_args, end_inner.Unix())
+				ei = db_sql.NullInt64{Int64: end_inner.Unix(), Valid: true}
 			}
 
 			if end_outer != nil {
-				date_fields = append(date_fields, "end_outer")
-				date_args = append(date_args, end_outer.Unix())
+				eo = db_sql.NullInt64{Int64: end_outer.Unix(), Valid: true}
 			}
 
-			if len(date_fields) > 1 {
+			_, err = date_st.ExecContext(ctx, record_id, so, si, ei, eo)
 
-				date_placeholders := make([]string, len(date_fields))
+			if err != nil {
+				return fmt.Errorf("Failed to insert dates, %w", err)
+			}
+		}
 
-				for i, _ := range date_fields {
-					date_placeholders[i] = "?"
-				}
-
-				date_q := fmt.Sprintf("INSERT OR REPLACE INTO %s (%s) VALUES (%s)", g.tableName("dates"), strings.Join(date_fields, ","), strings.Join(date_placeholders, ","))
-
-				_, err := tx.ExecContext(ctx, date_q, date_args...)
+		for lang, tag_tokens := range rec.Tokens {
+			for tag, tokens := range tag_tokens {
+				_, err = tok_st.ExecContext(ctx, record_id, strings.Join(tokens, " "), lang, tag)
 
 				if err != nil {
-					err_ch <- fmt.Errorf("Failed to insert dates, %v", err)
-					return
+					return fmt.Errorf("Failed to execute token statement, %w", err)
 				}
 			}
+		}
 
-			// Tokens
+		if len(rec.VectorEmbeddings) > 0 {
+			rec_logger.Debug("Add vector embeddings", "count embeddings", len(rec.VectorEmbeddings))
 
-			for lang, tag_tokens := range rec.Tokens {
-
-				for tag, tokens := range tag_tokens {
-					_, err = tok_st.ExecContext(ctx, record_id, strings.Join(tokens, " "), lang, tag)
+			for _, v := range rec.VectorEmbeddings {
+				for _, e := range v.Embeddings {
+					enc_e, err := json.Marshal(e.Embeddings)
 
 					if err != nil {
-						err_ch <- fmt.Errorf("Failed to execute token statement, %w", err)
-						return
+						return fmt.Errorf("Failed to marshal embeddings, %w", err)
+					}
+
+					vrec_id, err := g.uidForVectorRecord(ctx, tx, record_id, v.Model, e.Language, e.Tag)
+
+					if err != nil {
+						return fmt.Errorf("Failed to derive UID for vector record, %w", err)
+					}
+
+					_, err = vec_del_st.ExecContext(ctx, vrec_id)
+
+					if err != nil {
+						return fmt.Errorf("Failed to delete row (%d) from embeddings, %w", vrec_id, err)
+					}
+
+					switch g.vector_compression {
+					case geocoder_sql.SQLiteVecDefaultCompression:
+						_, err = vec_st.ExecContext(ctx, db_sql.Named("id", vrec_id), db_sql.Named("vector", string(enc_e)))
+					default:
+						_, err = vec_st.ExecContext(ctx, vrec_id, string(enc_e))
+					}
+
+					if err != nil {
+						return fmt.Errorf("Failed to add embeddings, %w", err)
+					}
+
+					_, err = vrec_st.ExecContext(ctx, vrec_id, record_id, v.Model, e.Language, e.Tag)
+
+					if err != nil {
+						return fmt.Errorf("Failed to add vector record row, %w", err)
 					}
 				}
 			}
-
-			// Vectors
-			// To do: Determine if buffering vector embeddings insertion _outside_ of any given record
-			// and doing those updates in batches with entirely separate transactions will speed up overall
-			// indexing time. This will require logic to ensure buffers get flushed and play nicely with
-			// per-record transactions.
-
-			if rec.VectorEmbeddings != nil && len(rec.VectorEmbeddings) > 0 {
-
-				logger.Debug("Add vector embeddings", "count embeddings", len(rec.VectorEmbeddings))
-
-				del_q := fmt.Sprintf("DELETE FROM %s WHERE rowid = ?", emb_table)
-
-				for _, v := range rec.VectorEmbeddings {
-
-					for _, e := range v.Embeddings {
-
-						enc_e, err := json.Marshal(e.Embeddings)
-
-						if err != nil {
-							err_ch <- fmt.Errorf("Failed to marshal embeddings, %w", err)
-							return
-						}
-
-						vrec_id, err := g.uidForVectorRecord(ctx, tx, record_id, v.Model, e.Language, e.Tag)
-
-						if err != nil {
-							err_ch <- fmt.Errorf("Failed to derive UID for vector record, %w", err)
-							return
-						}
-
-						_, err = tx.ExecContext(ctx, del_q, vrec_id)
-
-						if err != nil {
-							err_ch <- fmt.Errorf("Failed to delete row (%d) from mebeddings, %w", vrec_id, err)
-							return
-						}
-
-						_, err = vec_st.ExecContext(ctx, vec_q, db_sql.Named("id", vrec_id), db_sql.Named("vector", string(enc_e)))
-
-						if err != nil {
-							err_ch <- fmt.Errorf("Failed to add embeddings, %w", err)
-							return
-						}
-
-						_, err = vrec_st.ExecContext(ctx, vrec_id, record_id, v.Model, e.Language, e.Tag)
-
-						if err != nil {
-							err_ch <- fmt.Errorf("Failed to add vector record row, %w", err)
-							return
-						}
-					}
-				}
-			}
-
-			// All done...
-
-		}(rec)
-	}
-
-	remaining := records_count
-	logger.Info("Processing records", "remaining", remaining)
-
-	for remaining > 0 {
-		select {
-		case <-done_ch:
-			remaining -= 1
-			logger.Debug("Bulk record added", "remaining", remaining)
-		case err := <-err_ch:
-			logger.Error("Add record process failed", "error", err)
-			return err
 		}
 	}
 

@@ -78,6 +78,9 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 	avg_tti := func() float64 {
 		current_tti := atomic.LoadInt64(&tti)
 		current_count := atomic.LoadInt64(&count)
+		if current_count == 0 {
+			return 0
+		}
 		return float64(current_tti) / float64(current_count)
 	}
 
@@ -152,7 +155,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 
 		t1 := time.Now()
 
-		if fresh {
+		if !opts.Fresh {
 
 			exists, has_changed, err := opts.Geocoder.HasRecordHashChanged(ctx, rec)
 
@@ -182,7 +185,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 			return fmt.Errorf("Failed to index records, %w", err)
 		}
 
-		go atomic.AddInt64(&tti, time.Since(t1).Milliseconds())
+		atomic.AddInt64(&tti, time.Since(t1).Milliseconds())
 	}
 
 	err := opts.Geocoder.Flush(ctx)

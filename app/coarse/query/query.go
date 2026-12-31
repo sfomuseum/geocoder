@@ -245,16 +245,16 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 func feature2csv(f *geojson.Feature) map[string]string {
 
 	all_pt := []string{
-		f.Properties["wof:placetype"].(string),
+		f.Properties.MustString("wof:placetype", ""),
 	}
 
 	alt_pt, ok := f.Properties["wof:placetype_alt"]
 
 	if ok {
 
-		switch alt_pt.(type) {
+		switch v := alt_pt.(type) {
 		case []string:
-			all_pt = append(all_pt, alt_pt.([]string)...)
+			all_pt = append(all_pt, v...)
 		default:
 			// pass
 		}
@@ -263,27 +263,23 @@ func feature2csv(f *geojson.Feature) map[string]string {
 	lat := 0.0
 	lon := 0.0
 
-	orb_geom := f.Geometry
-
-	switch orb_geom.GeoJSONType() {
-	case "Point":
-		pt := orb_geom.(orb.Point)
-		lat = pt.Lat()
-		lon = pt.Lon()
-	default:
-		// pass
+	if orb_geom := f.Geometry; orb_geom != nil {
+		if pt, ok := orb_geom.(orb.Point); ok {
+			lat = pt.Lat()
+			lon = pt.Lon()
+		}
 	}
 
 	return map[string]string{
 		"rank":       fmt.Sprintf("%v", f.Properties["geocoder:rank"]),
-		"id":         f.Properties["geocoder:id"].(string),
-		"label":      f.Properties["geocoder:label"].(string),
+		"id":         f.Properties.MustString("geocoder:id", ""),
+		"label":      f.Properties.MustString("geocoder:label", ""),
 		"placetype":  strings.Join(all_pt, "; "),
 		"latitude":   strconv.FormatFloat(lat, 'g', -1, 64),
 		"longitude":  strconv.FormatFloat(lon, 'g', -1, 64),
-		"is_current": fmt.Sprintf("%v", f.Properties["mz:is_current"]),
-		"inception":  f.Properties["edtf:inception"].(string),
-		"cessation":  f.Properties["edtf:cessation"].(string),
+		"is current": fmt.Sprintf("%v", f.Properties["mz:is_current"]),
+		"inception":  f.Properties.MustString("edtf:inception", ""),
+		"cessation":  f.Properties.MustString("edtf:cessation", ""),
 	}
 
 }

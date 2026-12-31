@@ -44,25 +44,26 @@ func init() {
 }
 
 const DEFAULT_BULK_WORKERS int = 50
-const DEFAULT_BATCH_SIZE int = 1000
+const DEFAULT_BATCH_SIZE int = 5000
 const DEFAULT_VECTOR_K int = 50
 const DEFAULT_MIN_QUERY_LENGTH int = 2
 
 type SQLGeocoder struct {
 	Geocoder
-	db                 *db_sql.DB
-	tables             map[string]sql.Table
-	vfs                *vfs.FS
-	vector_compression string
-	vector_query_k     int
-	mu                 *sync.RWMutex
-	min_query_length   int
-	records            []*Record
-	batch_size         int
-	bulk_workers       int
-	identifier_cache   *sync.Map
-	identifier_counter int64
-	identifier_mu      *sync.RWMutex
+	db                   *db_sql.DB
+	tables               map[string]sql.Table
+	vfs                  *vfs.FS
+	vector_compression   string
+	vector_query_k       int
+	mu                   *sync.RWMutex
+	min_query_length     int
+	records              []*Record
+	batch_size           int
+	bulk_workers         int
+	identifier_cache     *sync.Map
+	identifier_str_cache *sync.Map
+	identifier_counter   int64
+	identifier_mu        *sync.RWMutex
 }
 
 type NewSQLGeocoderOptions struct {
@@ -105,15 +106,19 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 				return nil, fmt.Errorf("Missing or empty ?vfs-base paramter")
 			}
 
-			_, err := url.Parse(vfs_base)
+			vfs_base_u, err := url.Parse(vfs_base)
 
 			if err != nil {
 				return nil, fmt.Errorf("Failed to parse ?vfs-base parameter, %w", err)
 			}
 
+			if vfs_base_u.Scheme != "http" && vfs_base_u.Scheme != "https" || vfs_base_u.Host == "" {
+				return nil, fmt.Errorf("Invalid ?vfs-base scheme or host")
+			}
+
 			vfs_dbname := q.Get("vfs-dbname")
 
-			if vfs_base == "" {
+			if vfs_dbname == "" {
 				return nil, fmt.Errorf("Missing or empty ?vfs-dbname paramter")
 			}
 
@@ -188,7 +193,6 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 		db_opts := &sql.ConfigureDatabaseOptions{
 			// https://github.com/pelias/placeholder/blob/master/lib/Database.js
 			Pragma: []string{
-				"PRAGMA JOURNAL_MODE=OFF",
 				"PRAGMA SYNCHRONOUS=OFF",
 				"PRAGMA FOREIGN_KEYS=OFF",
 				"PRAGMA PAGE_SIZE=4096",
@@ -220,6 +224,10 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 			return nil, fmt.Errorf("Failed to parse ?bulk-workers=, %w", err)
 		}
 
+		if v < 1 {
+			return nil, fmt.Errorf("Invalid ?bulk-workers= value: must be >= 1")
+		}
+
 		bulk_workers = v
 	}
 
@@ -245,6 +253,8 @@ func NewSQLGeocoderWithFS(ctx context.Context, db_fs fs.FS, db_name string) (Geo
 	if err != nil {
 		return nil, fmt.Errorf("Failed to open database, %w", err)
 	}
+
+	db.SetMaxOpenConns(1)
 
 	opts := &NewSQLGeocoderOptions{
 		Database:    db,
@@ -273,23 +283,25 @@ func NewSQLGeocoderWithOptions(ctx context.Context, opts *NewSQLGeocoderOptions)
 	mu := new(sync.RWMutex)
 
 	identifier_cache := new(sync.Map)
+	identifier_str_cache := new(sync.Map)
 	identifier_mu := new(sync.RWMutex)
 	identifier_counter := int64(0)
 
 	g := &SQLGeocoder{
-		db:                 opts.Database,
-		tables:             db_tables,
-		vfs:                opts.VFS,
-		mu:                 mu,
-		vector_compression: geocoder_sql.SQLiteVecDefaultCompression,
-		vector_query_k:     DEFAULT_VECTOR_K,
-		min_query_length:   DEFAULT_MIN_QUERY_LENGTH,
-		records:            make([]*Record, 0),
-		batch_size:         DEFAULT_BATCH_SIZE,
-		bulk_workers:       opts.BulkWorkers,
-		identifier_cache:   identifier_cache,
-		identifier_counter: identifier_counter,
-		identifier_mu:      identifier_mu,
+		db:                   opts.Database,
+		tables:               db_tables,
+		vfs:                  opts.VFS,
+		mu:                   mu,
+		vector_compression:   geocoder_sql.SQLiteVecDefaultCompression,
+		vector_query_k:       DEFAULT_VECTOR_K,
+		min_query_length:     DEFAULT_MIN_QUERY_LENGTH,
+		records:              make([]*Record, 0),
+		batch_size:           DEFAULT_BATCH_SIZE,
+		bulk_workers:         opts.BulkWorkers,
+		identifier_cache:     identifier_cache,
+		identifier_str_cache: identifier_str_cache,
+		identifier_counter:   identifier_counter,
+		identifier_mu:        identifier_mu,
 	}
 
 	return g, nil
@@ -351,8 +363,16 @@ func (g *SQLGeocoder) HasRecordHashChanged(ctx context.Context, rec *Record) (bo
 		return false, false, err
 	}
 
+	record_id, err := g.retrieveInt64IdentifierDb(ctx, rec.Id)
+
+	if err == db_sql.ErrNoRows {
+		return false, true, nil
+	} else if err != nil {
+		return false, false, err
+	}
+
 	q := fmt.Sprintf("SELECT record_hash FROM %s WHERE id = ?", g.tableName("records"))
-	row := g.db.QueryRowContext(ctx, q, rec.Id)
+	row := g.db.QueryRowContext(ctx, q, record_id)
 
 	var record_hash string
 	err = row.Scan(&record_hash)
@@ -373,11 +393,19 @@ func (g *SQLGeocoder) HasRecordHashChanged(ctx context.Context, rec *Record) (bo
 
 func (g *SQLGeocoder) RecordExists(ctx context.Context, id string) (bool, error) {
 
+	record_id, err := g.retrieveInt64IdentifierDb(ctx, id)
+
+	if err == db_sql.ErrNoRows {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+
 	q := fmt.Sprintf("SELECT 1 FROM %s WHERE id = ?", g.tableName("records"))
-	row := g.db.QueryRowContext(ctx, q, id)
+	row := g.db.QueryRowContext(ctx, q, record_id)
 
 	var stub int
-	err := row.Scan(&stub)
+	err = row.Scan(&stub)
 
 	switch {
 	case err == db_sql.ErrNoRows:
@@ -421,14 +449,18 @@ func (g *SQLGeocoder) RemoveRecord(ctx context.Context, id string) error {
 		return err
 	}
 
+	emb_del_q := fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT id FROM %s WHERE record_id = ?)", g.tableName("embeddings"), g.tableName("embeddings_records"))
+
+	if _, err := tx.ExecContext(ctx, emb_del_q, record_id); err != nil {
+		return fmt.Errorf("Failed to remove %s table, %w", g.tableName("embeddings"), err)
+	}
+
 	tables := []string{
-		g.tableName("records"),
 		g.tableName("placetypes_alt"),
 		g.tableName("dates"),
 		g.tableName("bounds"),
 		g.tableName("ancestors"),
 		g.tableName("tokens"),
-		g.tableName("embeddings"),
 		g.tableName("embeddings_records"),
 	}
 
@@ -441,6 +473,12 @@ func (g *SQLGeocoder) RemoveRecord(ctx context.Context, id string) error {
 		if err != nil {
 			return fmt.Errorf("Failed to remove %s table, %w", t, err)
 		}
+	}
+
+	rec_del_q := fmt.Sprintf("DELETE FROM %s WHERE id = ?", g.tableName("records"))
+
+	if _, err := tx.ExecContext(ctx, rec_del_q, record_id); err != nil {
+		return fmt.Errorf("Failed to remove %s table, %w", g.tableName("records"), err)
 	}
 
 	err = tx.Commit()
@@ -531,11 +569,22 @@ func (g *SQLGeocoder) storeIdentifier(ctx context.Context, tx *db_sql.Tx, id str
 
 	_, err = tx.ExecContext(ctx, q, record_id, id)
 
+	if err != nil {
+		return 0, fmt.Errorf("Failed to store identifier %s, %w", id, err)
+	}
+
 	g.identifier_cache.Store(id, record_id)
+	g.identifier_str_cache.Store(record_id, id)
 	return record_id, nil
 }
 
 func (g *SQLGeocoder) retrieveStringIdentifier(ctx context.Context, id int64) (string, error) {
+
+	cached, ok := g.identifier_str_cache.Load(id)
+
+	if ok {
+		return cached.(string), nil
+	}
 
 	q := fmt.Sprintf("SELECT identifier FROM %s WHERE id = ?", g.tableName("identifiers"))
 	row := g.db.QueryRowContext(ctx, q, id)
@@ -547,6 +596,8 @@ func (g *SQLGeocoder) retrieveStringIdentifier(ctx context.Context, id int64) (s
 		return "", err
 	}
 
+	g.identifier_str_cache.Store(id, identifier)
+	g.identifier_cache.Store(identifier, id)
 	return identifier, nil
 }
 
@@ -569,6 +620,7 @@ func (g *SQLGeocoder) retrieveInt64IdentifierTx(ctx context.Context, tx *db_sql.
 	}
 
 	g.identifier_cache.Store(id, record_id)
+	g.identifier_str_cache.Store(record_id, id)
 	return record_id, nil
 }
 
@@ -591,21 +643,28 @@ func (g *SQLGeocoder) retrieveInt64IdentifierDb(ctx context.Context, id string) 
 	}
 
 	g.identifier_cache.Store(id, record_id)
+	g.identifier_str_cache.Store(record_id, id)
 	return record_id, nil
 }
 
 func (g *SQLGeocoder) getRecordId(ctx context.Context, tx *db_sql.Tx, id string) (int64, error) {
 
-	record_q := fmt.Sprintf("SELECT record_id FROM %s WHERE id = ?", g.tableName("records"))
-	row := tx.QueryRowContext(ctx, record_q, id)
-
-	var record_id int64
-
-	err := row.Scan(&record_id)
+	record_id, err := g.retrieveInt64IdentifierTx(ctx, tx, id)
 
 	if err != nil {
 		return 0, err
 	}
 
-	return record_id, nil
+	record_q := fmt.Sprintf("SELECT id FROM %s WHERE id = ?", g.tableName("records"))
+	row := tx.QueryRowContext(ctx, record_q, record_id)
+
+	var found_id int64
+
+	err = row.Scan(&found_id)
+
+	if err != nil {
+		return 0, err
+	}
+
+	return found_id, nil
 }

@@ -65,6 +65,8 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 	}
 
 	opts.EmbeddingsSearch = embeddings_search
+	opts.Lang = lang
+	opts.LangTag = lang_tag
 	opts.Placetypes = placetypes
 	opts.Query = query
 	opts.Countries = countries

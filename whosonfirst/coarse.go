@@ -138,8 +138,9 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 
 	tokens := make(map[string]map[string][]string)
 	vectors := make([]*coarse.VectorEmbeddings, 0)
+	all_names := properties.Names(opts.Body)
 
-	for lang_str, names := range properties.Names(opts.Body) {
+	for lang_str, names := range all_names {
 
 		lang, tag, err := ParseLangTag(lang_str)
 
@@ -193,7 +194,7 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 
 		t1 := time.Now()
 
-		for lang_str, names := range properties.Names(opts.Body) {
+		for lang_str, names := range all_names {
 
 			<-throttle
 

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/aaronland/go-pagination/countable"
+	"github.com/paulmach/orb"
+	"github.com/sfomuseum/geocoder/x/vec"
 	"github.com/sfomuseum/go-edtf/unix"
 	"github.com/whosonfirst/go-whosonfirst/v5/flags/existential"
 )
@@ -238,6 +240,268 @@ func TestSQLGeocoderQuery(t *testing.T) {
 
 	if err != nil {
 		t.Fatalf("Failed to close database, %v", err)
+	}
+}
+
+func TestSQLGeocoderFiltersAndLifecycle(t *testing.T) {
+
+	ctx := context.Background()
+
+	db, err := testCreateDatabase(ctx, "../fixtures/sf-coarse.json")
+
+	if err != nil {
+		t.Fatalf("Failed to create SQL geocoder, %v", err)
+	}
+	defer db.Close()
+
+	pg_opts, err := countable.NewCountableOptions()
+
+	if err != nil {
+		t.Fatalf("Failed to create pagination options, %v", err)
+	}
+
+	// Country filter (previously failed with double AND)
+	rsp, _, err := db.Query(ctx, &QueryRequest{
+		Query:   "San Francisco",
+		Country: []string{"US"},
+	}, pg_opts)
+	if err != nil {
+		t.Fatalf("Country filter query failed, %v", err)
+	}
+	if len(rsp) != 1 {
+		t.Fatalf("Expected 1 result for country=US, got %d", len(rsp))
+	}
+
+	// Lang/Tag filter (previously referenced non-existent r.lang / r.tag columns)
+	rsp, _, err = db.Query(ctx, &QueryRequest{
+		Query: "San Francisco",
+		Lang:  "eng",
+		Tag:   "preferred",
+	}, pg_opts)
+	if err != nil {
+		t.Fatalf("Lang/Tag filter query failed, %v", err)
+	}
+	if len(rsp) != 1 {
+		t.Fatalf("Expected 1 result for lang=eng tag=preferred, got %d", len(rsp))
+	}
+
+	// Source wildcard escaping (% should not match wof:id=85922583)
+	rsp, _, err = db.Query(ctx, &QueryRequest{
+		Query:  "San Francisco",
+		Source: "%",
+	}, pg_opts)
+	if err != nil {
+		t.Fatalf("Source filter query failed, %v", err)
+	}
+	if len(rsp) != 0 {
+		t.Fatalf("Expected 0 results for source='%%', got %d", len(rsp))
+	}
+
+	// Lifecycle: RecordExists, HasRecordHashChanged, RemoveRecord
+	exists, err := db.RecordExists(ctx, "wof:id=85922583")
+	if err != nil {
+		t.Fatalf("RecordExists failed, %v", err)
+	}
+	if !exists {
+		t.Fatalf("Expected record wof:id=85922583 to exist")
+	}
+
+	body, err := os.ReadFile("../fixtures/sf-coarse.json")
+	if err != nil {
+		t.Fatalf("Failed to read fixture, %v", err)
+	}
+	var rec *Record
+	if err := json.Unmarshal(body, &rec); err != nil {
+		t.Fatalf("Failed to unmarshal fixture, %v", err)
+	}
+	exists, changed, err := db.HasRecordHashChanged(ctx, rec)
+	if err != nil {
+		t.Fatalf("HasRecordHashChanged failed, %v", err)
+	}
+	if !exists || changed {
+		t.Fatalf("Expected exists=true, changed=false; got exists=%v, changed=%v", exists, changed)
+	}
+
+	if err := db.RemoveRecord(ctx, "wof:id=85922583"); err != nil {
+		t.Fatalf("RemoveRecord failed, %v", err)
+	}
+
+	exists, err = db.RecordExists(ctx, "wof:id=85922583")
+	if err != nil {
+		t.Fatalf("RecordExists after remove failed, %v", err)
+	}
+	if exists {
+		t.Fatalf("Expected record wof:id=85922583 to be removed")
+	}
+}
+
+func TestSQLGeocoderVectorEmbeddings(t *testing.T) {
+
+	ctx := context.Background()
+
+	db, err := NewSQLGeocoder(ctx, "sql://sqlite?dsn=:memory:")
+
+	if err != nil {
+		t.Fatalf("Failed to create SQL geocoder, %v", err)
+	}
+
+	defer db.Close()
+
+	err = db.PreIndex(ctx)
+
+	if err != nil {
+		t.Fatalf("PreIndex failed, %v", err)
+	}
+
+	body, err := os.ReadFile("../fixtures/sf-coarse.json")
+
+	if err != nil {
+		t.Fatalf("Failed to read fixture, %v", err)
+	}
+
+	var rec *Record
+	err = json.Unmarshal(body, &rec)
+
+	if err != nil {
+		t.Fatalf("Failed to unmarshal fixture, %v", err)
+	}
+
+	embedding := make([]float32, vec.DEFAULT_EMBEDDINGS_DIMENSIONS)
+	embedding[0] = 1.0
+
+	emb_entry := &Embeddings{
+		Language:   "eng",
+		Tag:        "preferred",
+		Embeddings: embedding,
+	}
+
+	rec.VectorEmbeddings = []*VectorEmbeddings{
+		{
+			Model:      "test-model",
+			Embeddings: []*Embeddings{emb_entry},
+		},
+	}
+
+	err = db.AddRecord(ctx, rec)
+
+	if err != nil {
+		t.Fatalf("AddRecord failed, %v", err)
+	}
+
+	err = db.PostIndex(ctx)
+
+	if err != nil {
+		t.Fatalf("PostIndex failed, %v", err)
+	}
+
+	pg_opts, err := countable.NewCountableOptions()
+
+	if err != nil {
+		t.Fatalf("Failed to create pagination options, %v", err)
+	}
+
+	query_req := &QueryRequest{
+		QueryEmbeddings: embedding,
+		Lang:            "eng",
+		Tag:             "preferred",
+	}
+
+	rsp, _, err := db.Query(ctx, query_req, pg_opts)
+
+	if err != nil {
+		t.Fatalf("Vector query failed, %v", err)
+	}
+
+	if len(rsp) != 1 {
+		t.Fatalf("Expected 1 vector result, got %d", len(rsp))
+	}
+
+	got_id := rsp[0].Properties.MustString("geocoder:id", "")
+
+	if got_id != "wof:id=85922583" {
+		t.Fatalf("Expected 'wof:id=85922583', got '%s'", got_id)
+	}
+
+	err = db.RemoveRecord(ctx, "wof:id=85922583")
+
+	if err != nil {
+		t.Fatalf("RemoveRecord failed, %v", err)
+	}
+
+	rsp_after, _, err := db.Query(ctx, query_req, pg_opts)
+
+	if err != nil {
+		t.Fatalf("Vector query after remove failed, %v", err)
+	}
+
+	if len(rsp_after) != 0 {
+		t.Fatalf("Expected 0 vector results after remove, got %d", len(rsp_after))
+	}
+}
+
+func TestSQLGeocoderBoundsAndMachineTag(t *testing.T) {
+
+	ctx := context.Background()
+
+	db, err := testCreateDatabase(ctx, "../fixtures/sf-coarse.json")
+
+	if err != nil {
+		t.Fatalf("Failed to create SQL geocoder, %v", err)
+	}
+
+	defer db.Close()
+
+	pg_opts, err := countable.NewCountableOptions()
+
+	if err != nil {
+		t.Fatalf("Failed to create pagination options, %v", err)
+	}
+
+	inside_bounds := orb.Bound{
+		Min: orb.Point{-122.5, 37.7},
+		Max: orb.Point{-122.3, 37.85},
+	}
+
+	inside_req := &QueryRequest{
+		Query:  "San Francisco",
+		Bounds: &inside_bounds,
+	}
+
+	inside_rsp, _, err := db.Query(ctx, inside_req, pg_opts)
+
+	if err != nil {
+		t.Fatalf("Inside bounds query failed, %v", err)
+	}
+
+	if len(inside_rsp) != 1 {
+		t.Fatalf("Expected 1 result inside bounds, got %d", len(inside_rsp))
+	}
+
+	outside_bounds := orb.Bound{
+		Min: orb.Point{-74.1, 40.6},
+		Max: orb.Point{-73.8, 40.8},
+	}
+
+	outside_req := &QueryRequest{
+		Query:  "San Francisco",
+		Bounds: &outside_bounds,
+	}
+
+	outside_rsp, _, err := db.Query(ctx, outside_req, pg_opts)
+
+	if err != nil {
+		t.Fatalf("Outside bounds query failed, %v", err)
+	}
+
+	if len(outside_rsp) != 0 {
+		t.Fatalf("Expected 0 results outside bounds, got %d", len(outside_rsp))
+	}
+
+	sql_gc := db.(*SQLGeocoder)
+	sanitized := sql_gc.prepareQuery(`gn:id="123"*OR(4)`)
+
+	if sanitized != "gn_id__123OR4" {
+		t.Fatalf("Expected 'gn_id__123OR4', got '%s'", sanitized)
 	}
 }
 

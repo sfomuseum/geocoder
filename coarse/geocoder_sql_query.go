@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -154,16 +153,25 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 			args = append(args, anc_id)
 		}
 
-		filters = append(filters, "(a.ancestor_id IN (%s) OR ia.identifier IN (%s))", strings.Join(placeholders, ","), strings.Join(placeholders, ","))
+		str_placeholders := strings.Join(placeholders, ",")
+		filters = append(filters, fmt.Sprintf("(a.ancestor_id IN (%s) OR ia.identifier IN (%s))", str_placeholders, str_placeholders))
 	}
 
 	if req.Lang != "" {
-		filters = append(filters, "r.lang = ?")
-		args = append(args, req.Lang) // Note: fixed from req.Tag to req.Lang
+		if len(req.QueryEmbeddings) == 0 {
+			filters = append(filters, "t.lang = ?")
+		} else {
+			filters = append(filters, "er.language = ?")
+		}
+		args = append(args, req.Lang)
 	}
 
 	if req.Tag != "" {
-		filters = append(filters, "r.tag = ?")
+		if len(req.QueryEmbeddings) == 0 {
+			filters = append(filters, "t.tag = ?")
+		} else {
+			filters = append(filters, "er.tag = ?")
+		}
 		args = append(args, req.Tag)
 	}
 
@@ -176,7 +184,7 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 			args = append(args, pt)
 		}
 
-		filters = append(filters, fmt.Sprintf(" AND r.country IN (%s)", strings.Join(placeholders, ",")))
+		filters = append(filters, fmt.Sprintf("r.country IN (%s)", strings.Join(placeholders, ",")))
 	}
 
 	if req.IsCurrent != nil {
@@ -185,8 +193,9 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 	}
 
 	if req.Source != "" {
-		filters = append(filters, "ir.identifier LIKE ?")
-		args = append(args, req.Source+"%")
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(req.Source)
+		filters = append(filters, `ir.identifier LIKE ? ESCAPE '\'`)
+		args = append(args, escaped+"%")
 	}
 
 	if len(filters) > 0 {
@@ -318,16 +327,7 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 
 	logger = logger.With("total", total_count)
 
-	wg := new(sync.WaitGroup)
-
-	for _, f := range features {
-
-		wg.Go(func() {
-			g.assignExtra(ctx, f)
-		})
-	}
-
-	wg.Wait()
+	g.assignExtraBatch(ctx, features)
 
 	pg_rsp, err := countable.NewResultsFromCountWithOptions(pg_opts, total_count)
 
@@ -344,6 +344,12 @@ func (g *SQLGeocoder) prepareQuery(input string) string {
 		// To do: Support wildcards
 		input = strings.ReplaceAll(input, ":", "_")
 		input = strings.ReplaceAll(input, "=", "__")
+		input = strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '-' {
+				return r
+			}
+			return -1
+		}, input)
 		return input
 	}
 

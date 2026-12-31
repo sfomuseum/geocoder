@@ -59,7 +59,7 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 
 		exclude_deprecated_path := "properties.edtf:deprecated=.*"
 		exclude_superseded_path := "properties.wof:superseded_by=.*"
-		exclude_funky_path := "propertiees.mz:is_funky=1"
+		exclude_funky_path := "properties.mz:is_funky=1"
 
 		u, err := url.Parse(iterator_uri)
 
