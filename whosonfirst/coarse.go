@@ -16,8 +16,8 @@ import (
 	"github.com/sfomuseum/geocoder/placeholder"
 	"github.com/sfomuseum/go-embeddings"
 	"github.com/tidwall/gjson"
-	"github.com/whosonfirst/go-whosonfirst/v4/feature/geometry"
-	"github.com/whosonfirst/go-whosonfirst/v4/feature/properties"
+	"github.com/whosonfirst/go-whosonfirst/v5/feature/geometry"
+	"github.com/whosonfirst/go-whosonfirst/v5/feature/properties"
 )
 
 // NewCoarseGeocoderRecordOptions holds optional arguments that

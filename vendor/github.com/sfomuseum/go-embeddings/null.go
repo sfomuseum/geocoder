@@ -17,9 +17,9 @@ type NullEmbedder[T Float] struct {
 func init() {
 	ctx := context.Background()
 
-	RegisterEmbedder[float32](ctx, "null", NewNullEmbedder[float32])
-	RegisterEmbedder[float32](ctx, "null32", NewNullEmbedder[float32])
-	RegisterEmbedder[float64](ctx, "null64", NewNullEmbedder[float64])
+	MustRegisterEmbedder[float32](ctx, "null", NewNullEmbedder[float32])
+	MustRegisterEmbedder[float32](ctx, "null32", NewNullEmbedder[float32])
+	MustRegisterEmbedder[float64](ctx, "null64", NewNullEmbedder[float64])
 }
 
 func NewNullEmbedder[T Float](ctx context.Context, uri string) (Embedder[T], error) {
@@ -51,6 +51,10 @@ func (e *NullEmbedder[T]) TextEmbeddings(ctx context.Context, req *EmbeddingsReq
 
 func (e *NullEmbedder[T]) ImageEmbeddings(ctx context.Context, req *EmbeddingsRequest) (EmbeddingsResponse[T], error) {
 	return e.nullEmbeddings(ctx, req)
+}
+
+func (e *NullEmbedder[T]) Close() error {
+	return nil
 }
 
 func (e *NullEmbedder[T]) nullEmbeddings(ctx context.Context, req *EmbeddingsRequest) (EmbeddingsResponse[T], error) {

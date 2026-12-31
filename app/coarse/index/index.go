@@ -8,12 +8,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "github.com/whosonfirst/go-whosonfirst/v4/iterate/git"
-	_ "github.com/whosonfirst/go-whosonfirst/v4/iterate/parquet"
+	_ "github.com/whosonfirst/go-whosonfirst/v5/iterate/git"
 
 	"github.com/sfomuseum/geocoder/whosonfirst"
-	"github.com/whosonfirst/go-whosonfirst/v4/feature/alt"
-	"github.com/whosonfirst/go-whosonfirst/v4/uri"
+	"github.com/whosonfirst/go-whosonfirst/v5/feature/alt"
+	"github.com/whosonfirst/go-whosonfirst/v5/uri"
 )
 
 func Run(ctx context.Context) error {

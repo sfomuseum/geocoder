@@ -76,3 +76,9 @@ fixtures-coarse:
 	go run cmd/wof-coarse-geocoder-wof-record/main.go ./fixtures/sfo.geojson > ./fixtures/sfo-coarse.json
 	go run cmd/wof-coarse-geocoder-wof-record/main.go ./fixtures/t3.geojson > ./fixtures/t3-coarse.json
 	go run cmd/wof-coarse-geocoder-wof-record/main.go ./fixtures/us.geojson > ./fixtures/us-coarse.json
+
+bump-http:
+	find . -name '*.go' | xargs perl -i -p -e 's/github.com\/aaronland\/go-http\/$(OLD)/github.com\/aaronland\/go-http\/$(NEW)/g'
+
+bump-wof:
+	find . -name '*.go' | xargs perl -i -p -e 's/github.com\/whosonfirst\/go-whosonfirst\/$(OLD)/github.com\/whosonfirst\/go-whosonfirst\/$(NEW)/g'

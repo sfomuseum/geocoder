@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	_ "log/slog"
 	"net/url"
 	"strings"
-
+	"strconv"
+	
 	"github.com/aaronland/gocloud/runtimevar"
 )
 
@@ -86,11 +86,27 @@ func OpenWithURI(ctx context.Context, db_uri string) (*sql.DB, error) {
 	switch Driver(db) {
 	case "sqlite":
 
-		pragma := DefaultSQLitePragma()
-		err := ConfigureSQLitePragma(ctx, db, pragma)
+		apply_default := true
 
-		if err != nil {
-			return nil, fmt.Errorf("Failed to configure SQLite pragma, %w", err)
+		if q.Has("sqlite-default-pragma") {
+			
+			v, err := strconv.ParseBool(q.Get("sqlite-default-pragma"))
+
+			if err != nil {
+				return nil, fmt.Errorf("Failed to parse ?sqlite-default-pragma= query parameter")
+			}
+
+			apply_default = v
+		}
+
+		if apply_default {
+			
+			pragma := DefaultSQLitePragma()
+			err := ConfigureSQLitePragma(ctx, db, pragma)
+			
+			if err != nil {
+				return nil, fmt.Errorf("Failed to configure SQLite pragma, %w", err)
+			}
 		}
 	}
 

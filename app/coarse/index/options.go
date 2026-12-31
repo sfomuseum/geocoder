@@ -13,7 +13,7 @@ import (
 	"github.com/sfomuseum/geocoder/coarse"
 	"github.com/sfomuseum/go-embeddings"
 	"github.com/sfomuseum/go-flags/flagset"
-	"github.com/whosonfirst/go-whosonfirst/v4/iterate"
+	"github.com/whosonfirst/go-whosonfirst/v5/iterate"
 )
 
 type Options struct {

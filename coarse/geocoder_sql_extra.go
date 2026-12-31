@@ -10,7 +10,7 @@ import (
 
 	"github.com/paulmach/orb"
 	"github.com/paulmach/orb/geojson"
-	"github.com/whosonfirst/go-whosonfirst/v4/hierarchies"
+	"github.com/whosonfirst/go-whosonfirst/v5/hierarchies"
 )
 
 func (g *SQLGeocoder) assignExtra(ctx context.Context, f *geojson.Feature) error {

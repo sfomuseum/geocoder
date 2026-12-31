@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Index</title>
+</head>
+<body>
+{{- with .Columns}}
+<h2>Record format</h2>
+<table border="1">
+<thead>
+<tr><th>Column</th><th>Type</th><th>Description</th></tr>
+</thead>
+<tbody>
+{{- range .}}
+<tr><td>{{.Name}}</td><td>{{.Type}}</td><td>{{.Description}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+<h2>Files</h2>
+<p>This information is available as machine-readable data at: <a href="index.json">index.json</a></p>
+{{- range .Files}}
+{{template "info" .}}
+{{- end}}
+</body>
+</html>
+{{define "info" -}}
+<ul>
+<li>Name: <a href="{{href .Name}}">{{.Name}}</a></li>
+<li>Size: {{bytes .Size}}</li>
+<li>Created: {{date .Created}}</li>
+<li>Records: {{comma .Records}}</li>
+</ul>
+{{- end -}}

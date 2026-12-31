@@ -3,7 +3,7 @@ package coarse
 import (
 	"github.com/paulmach/orb"
 	"github.com/sfomuseum/go-edtf/unix"
-	"github.com/whosonfirst/go-whosonfirst/v4/flags"
+	"github.com/whosonfirst/go-whosonfirst/v5/flags"
 )
 
 // QueryRequest represents the set of parameters that can be supplied

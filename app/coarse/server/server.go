@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/aaronland/go-http-maps/v2"
-	"github.com/aaronland/go-http/v4/server"
+	"github.com/aaronland/go-http/v5/maps"
+	"github.com/aaronland/go-http/v5/server"
 	"github.com/sfomuseum/geocoder/http/api"
 	"github.com/sfomuseum/geocoder/http/www/demo"
 )

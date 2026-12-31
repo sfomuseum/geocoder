@@ -8,7 +8,7 @@ import (
 
 	"github.com/aaronland/go-pagination/countable"
 	"github.com/sfomuseum/go-edtf/unix"
-	"github.com/whosonfirst/go-whosonfirst/v4/flags/existential"
+	"github.com/whosonfirst/go-whosonfirst/v5/flags/existential"
 )
 
 func testCreateDatabase(ctx context.Context, to_index ...string) (Geocoder, error) {

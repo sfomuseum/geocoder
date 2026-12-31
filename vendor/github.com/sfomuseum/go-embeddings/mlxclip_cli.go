@@ -2,7 +2,7 @@ package embeddings
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/url"
 	"os"
@@ -22,9 +22,9 @@ type MLXClipEmbedder[T Float] struct {
 
 func init() {
 	ctx := context.Background()
-	RegisterEmbedder[float32](ctx, "mlxclip", NewMLXClipEmbedder)
-	RegisterEmbedder[float32](ctx, "mlxclip32", NewMLXClipEmbedder)
-	RegisterEmbedder[float64](ctx, "mlxclip64", NewMLXClipEmbedder)
+	MustRegisterEmbedder[float32](ctx, "mlxclip", NewMLXClipEmbedder)
+	MustRegisterEmbedder[float32](ctx, "mlxclip32", NewMLXClipEmbedder)
+	MustRegisterEmbedder[float64](ctx, "mlxclip64", NewMLXClipEmbedder)
 }
 
 func NewMLXClipEmbedder[T Float](ctx context.Context, uri string) (Embedder[T], error) {
@@ -180,8 +180,7 @@ func (e *MLXClipEmbedder[T]) generate_embeddings(ctx context.Context, req *Embed
 
 	var emb_rsp *MLXClipEmbeddingsResponse
 
-	dec := json.NewDecoder(r)
-	err = dec.Decode(&emb_rsp)
+	err = json.UnmarshalRead(r, &emb_rsp)
 
 	if err != nil {
 		return nil, fmt.Errorf("Failed to unmarshal embeddings, %w (%s)", err, tmp.Name())

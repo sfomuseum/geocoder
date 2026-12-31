@@ -6,10 +6,11 @@ import (
 	"context"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	s3cust "github.com/aws/aws-sdk-go-v2/service/s3/internal/customizations"
+	"github.com/aws/aws-sdk-go-v2/service/s3/schemas"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	smithy "github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/aws/smithy-go/ptr"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // Retrieves the S3 Metadata configuration for a general purpose bucket. For more
@@ -76,6 +77,17 @@ type GetBucketMetadataConfigurationInput struct {
 	noSmithyDocumentSerde
 }
 
+func (v *GetBucketMetadataConfigurationInput) Serialize(s smithy.ShapeSerializer) {
+	s.WriteStruct(schemas.GetBucketMetadataConfigurationRequest)
+	v.SerializeMembers(s)
+	s.CloseStruct()
+}
+
+func (v *GetBucketMetadataConfigurationInput) SerializeMembers(s smithy.ShapeSerializer) {
+	if v.ExpectedBucketOwner != nil {
+		s.WriteString(schemas.GetBucketMetadataConfigurationRequest_ExpectedBucketOwner, *v.ExpectedBucketOwner)
+	}
+}
 func (in *GetBucketMetadataConfigurationInput) bindEndpointParams(p *EndpointParameters) {
 
 	p.Bucket = in.Bucket
@@ -93,22 +105,37 @@ type GetBucketMetadataConfigurationOutput struct {
 	noSmithyDocumentSerde
 }
 
+func (v *GetBucketMetadataConfigurationOutput) Serialize(s smithy.ShapeSerializer) {
+	s.WriteStruct(schemas.GetBucketMetadataConfigurationOutput)
+	v.SerializeMembers(s)
+	s.CloseStruct()
+}
+
+func (v *GetBucketMetadataConfigurationOutput) SerializeMembers(s smithy.ShapeSerializer) {
+	if v.GetBucketMetadataConfigurationResult != nil {
+		s.WriteStruct(schemas.GetBucketMetadataConfigurationOutput_GetBucketMetadataConfigurationResult)
+		v.GetBucketMetadataConfigurationResult.SerializeMembers(s)
+		s.CloseStruct()
+	}
+}
+func (v *GetBucketMetadataConfigurationOutput) Deserialize(d smithy.ShapeDeserializer) error {
+	return smithy.ReadStruct(d, schemas.GetBucketMetadataConfigurationOutput, func(s *smithy.Schema) error {
+		switch s {
+		case schemas.GetBucketMetadataConfigurationOutput_GetBucketMetadataConfigurationResult:
+			v.GetBucketMetadataConfigurationResult = &types.GetBucketMetadataConfigurationResult{}
+			return v.GetBucketMetadataConfigurationResult.Deserialize(d)
+		}
+		return nil
+	})
+}
 func (c *Client) addOperationGetBucketMetadataConfigurationMiddlewares(stack *middleware.Stack, options Options) (err error) {
-	err = stack.Serialize.Add(&awsRestxml_serializeOpGetBucketMetadataConfiguration{}, middleware.After)
-	if err != nil {
+	if err := stack.Serialize.Add(&serializeRequestMiddleware{options: &options, operationSchema: smithy.NewOperationSchema(schemas.GetBucketMetadataConfiguration, schemas.GetBucketMetadataConfigurationRequest, schemas.GetBucketMetadataConfigurationOutput)}, middleware.After); err != nil {
 		return err
 	}
-	err = stack.Deserialize.Add(&awsRestxml_deserializeOpGetBucketMetadataConfiguration{}, middleware.After)
-	if err != nil {
+	if err := stack.Deserialize.Add(&deserializeResponseMiddleware{options: &options, operationSchema: smithy.NewOperationSchema(schemas.GetBucketMetadataConfiguration, schemas.GetBucketMetadataConfigurationRequest, schemas.GetBucketMetadataConfigurationOutput), output: &GetBucketMetadataConfigurationOutput{}}, middleware.After); err != nil {
 		return err
 	}
 
-	if err = addlegacyEndpointContextSetter(stack, options); err != nil {
-		return err
-	}
-	if err = addComputeContentLength(stack); err != nil {
-		return err
-	}
 	if err = addResolveEndpointMiddleware(stack, options); err != nil {
 		return err
 	}
@@ -116,12 +143,6 @@ func (c *Client) addOperationGetBucketMetadataConfigurationMiddlewares(stack *mi
 		return err
 	}
 	if err = addRecordResponseTiming(stack, options); err != nil {
-		return err
-	}
-	if err = smithyhttp.AddErrorCloseResponseBodyMiddleware(stack); err != nil {
-		return err
-	}
-	if err = smithyhttp.AddCloseResponseBodyMiddleware(stack); err != nil {
 		return err
 	}
 	if err = addPutBucketContextMiddleware(stack); err != nil {
@@ -134,9 +155,6 @@ func (c *Client) addOperationGetBucketMetadataConfigurationMiddlewares(stack *mi
 		return err
 	}
 	if err = addOpGetBucketMetadataConfigurationValidationMiddleware(stack); err != nil {
-		return err
-	}
-	if err = stack.Initialize.Add(newServiceMetadataMiddleware(options.Region, "GetBucketMetadataConfiguration"), middleware.Before); err != nil {
 		return err
 	}
 	if err = addMetadataRetrieverMiddleware(stack); err != nil {
@@ -155,6 +173,9 @@ func (c *Client) addOperationGetBucketMetadataConfigurationMiddlewares(stack *mi
 		return err
 	}
 	if err = s3cust.HandleResponseErrorWith200Status(stack); err != nil {
+		return err
+	}
+	if err = s3cust.HandleErrorResponseWithoutCode(stack); err != nil {
 		return err
 	}
 	if err = addRequestResponseLogging(stack, options); err != nil {

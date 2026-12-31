@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	s3cust "github.com/aws/aws-sdk-go-v2/service/s3/internal/customizations"
+	"github.com/aws/aws-sdk-go-v2/service/s3/schemas"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	smithy "github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // This operation is not supported for directory buckets.
@@ -90,6 +91,27 @@ type ListBucketsInput struct {
 	noSmithyDocumentSerde
 }
 
+func (v *ListBucketsInput) Serialize(s smithy.ShapeSerializer) {
+	s.WriteStruct(schemas.ListBucketsRequest)
+	v.SerializeMembers(s)
+	s.CloseStruct()
+}
+
+func (v *ListBucketsInput) SerializeMembers(s smithy.ShapeSerializer) {
+	if v.BucketRegion != nil {
+		s.WriteString(schemas.ListBucketsRequest_BucketRegion, *v.BucketRegion)
+	}
+	if v.ContinuationToken != nil {
+		s.WriteString(schemas.ListBucketsRequest_ContinuationToken, *v.ContinuationToken)
+	}
+	if v.MaxBuckets != nil {
+		s.WriteInt32(schemas.ListBucketsRequest_MaxBuckets, *v.MaxBuckets)
+	}
+	if v.Prefix != nil {
+		s.WriteString(schemas.ListBucketsRequest_Prefix, *v.Prefix)
+	}
+}
+
 type ListBucketsOutput struct {
 
 	// The list of buckets owned by the requester.
@@ -115,22 +137,54 @@ type ListBucketsOutput struct {
 	noSmithyDocumentSerde
 }
 
+func (v *ListBucketsOutput) Serialize(s smithy.ShapeSerializer) {
+	s.WriteStruct(schemas.ListBucketsOutput)
+	v.SerializeMembers(s)
+	s.CloseStruct()
+}
+
+func (v *ListBucketsOutput) SerializeMembers(s smithy.ShapeSerializer) {
+	if v.Buckets != nil {
+		serializeBuckets(s, schemas.ListBucketsOutput_Buckets, v.Buckets)
+	}
+	if v.ContinuationToken != nil {
+		s.WriteString(schemas.ListBucketsOutput_ContinuationToken, *v.ContinuationToken)
+	}
+	if v.Owner != nil {
+		s.WriteStruct(schemas.ListBucketsOutput_Owner)
+		v.Owner.SerializeMembers(s)
+		s.CloseStruct()
+	}
+	if v.Prefix != nil {
+		s.WriteString(schemas.ListBucketsOutput_Prefix, *v.Prefix)
+	}
+}
+func (v *ListBucketsOutput) Deserialize(d smithy.ShapeDeserializer) error {
+	return smithy.ReadStruct(d, schemas.ListBucketsOutput, func(s *smithy.Schema) error {
+		switch s {
+		case schemas.ListBucketsOutput_Buckets:
+			return deserializeBuckets(d, schemas.ListBucketsOutput_Buckets, &v.Buckets)
+		case schemas.ListBucketsOutput_ContinuationToken:
+			v.ContinuationToken = new(string)
+			return d.ReadString(schemas.ListBucketsOutput_ContinuationToken, v.ContinuationToken)
+		case schemas.ListBucketsOutput_Owner:
+			v.Owner = &types.Owner{}
+			return v.Owner.Deserialize(d)
+		case schemas.ListBucketsOutput_Prefix:
+			v.Prefix = new(string)
+			return d.ReadString(schemas.ListBucketsOutput_Prefix, v.Prefix)
+		}
+		return nil
+	})
+}
 func (c *Client) addOperationListBucketsMiddlewares(stack *middleware.Stack, options Options) (err error) {
-	err = stack.Serialize.Add(&awsRestxml_serializeOpListBuckets{}, middleware.After)
-	if err != nil {
+	if err := stack.Serialize.Add(&serializeRequestMiddleware{options: &options, operationSchema: smithy.NewOperationSchema(schemas.ListBuckets, schemas.ListBucketsRequest, schemas.ListBucketsOutput)}, middleware.After); err != nil {
 		return err
 	}
-	err = stack.Deserialize.Add(&awsRestxml_deserializeOpListBuckets{}, middleware.After)
-	if err != nil {
+	if err := stack.Deserialize.Add(&deserializeResponseMiddleware{options: &options, operationSchema: smithy.NewOperationSchema(schemas.ListBuckets, schemas.ListBucketsRequest, schemas.ListBucketsOutput), output: &ListBucketsOutput{}}, middleware.After); err != nil {
 		return err
 	}
 
-	if err = addlegacyEndpointContextSetter(stack, options); err != nil {
-		return err
-	}
-	if err = addComputeContentLength(stack); err != nil {
-		return err
-	}
 	if err = addResolveEndpointMiddleware(stack, options); err != nil {
 		return err
 	}
@@ -140,12 +194,6 @@ func (c *Client) addOperationListBucketsMiddlewares(stack *middleware.Stack, opt
 	if err = addRecordResponseTiming(stack, options); err != nil {
 		return err
 	}
-	if err = smithyhttp.AddErrorCloseResponseBodyMiddleware(stack); err != nil {
-		return err
-	}
-	if err = smithyhttp.AddCloseResponseBodyMiddleware(stack); err != nil {
-		return err
-	}
 	if err = addPutBucketContextMiddleware(stack); err != nil {
 		return err
 	}
@@ -153,9 +201,6 @@ func (c *Client) addOperationListBucketsMiddlewares(stack *middleware.Stack, opt
 		return err
 	}
 	if err = addCredentialSource(stack, options); err != nil {
-		return err
-	}
-	if err = stack.Initialize.Add(newServiceMetadataMiddleware(options.Region, "ListBuckets"), middleware.Before); err != nil {
 		return err
 	}
 	if err = addMetadataRetrieverMiddleware(stack); err != nil {
@@ -171,6 +216,12 @@ func (c *Client) addOperationListBucketsMiddlewares(stack *middleware.Stack, opt
 		return err
 	}
 	if err = disableAcceptEncodingGzip(stack); err != nil {
+		return err
+	}
+	if err = s3cust.HandleResponseErrorWith200Status(stack); err != nil {
+		return err
+	}
+	if err = s3cust.HandleErrorResponseWithoutCode(stack); err != nil {
 		return err
 	}
 	if err = addRequestResponseLogging(stack, options); err != nil {
