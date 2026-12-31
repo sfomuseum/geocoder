@@ -586,6 +586,33 @@ func TestSQLGeocoderBoundsAndMachineTag(t *testing.T) {
 		t.Fatalf("Expected error for 1-rune query below min_query_length")
 	}
 
+	// Single letter with trailing space must also be rejected
+	padded_req := &QueryRequest{
+		Query: "a ",
+	}
+
+	_, _, err = db.Query(ctx, padded_req, pg_opts)
+
+	if err == nil {
+		t.Fatalf("Expected error for 1-rune query with trailing space")
+	}
+
+	// Page offset overflow must return an error instead of wrapping int64
+	overflow_opts, err := countable.NewCountableOptions()
+
+	if err != nil {
+		t.Fatalf("Failed to create overflow pagination options, %v", err)
+	}
+
+	overflow_opts.PerPage(10)
+	overflow_opts.Pointer(int64(1 << 62))
+
+	_, _, err = db.Query(ctx, &QueryRequest{Query: "San Francisco"}, overflow_opts)
+
+	if err == nil {
+		t.Fatalf("Expected offset overflow error for huge page number")
+	}
+
 	t.Run("fallback label", func(t *testing.T) {
 		root_rec := &Record{
 			Id:        "test:id=1",

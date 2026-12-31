@@ -255,4 +255,54 @@ func TestCoarseGeocoderHandlerMultiValueParams(t *testing.T) {
 	if stub.last_req.Tag != "preferred" {
 		t.Fatalf("Expected tag 'preferred', got '%s'", stub.last_req.Tag)
 	}
+
+	if rsp.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("Expected X-Content-Type-Options 'nosniff', got '%s'", rsp.Header().Get("X-Content-Type-Options"))
+	}
+}
+
+func TestCoarseGeocoderHandlerBodyLimitAndNegativePage(t *testing.T) {
+
+	stub := new(stubGeocoder)
+
+	opts := &CoarseGeocoderHandlerOptions{
+		Geocoder:             stub,
+		PaginationPerPage:    10,
+		QueryTimeout:         5,
+		AllowQueryEmbeddings: false,
+	}
+
+	handler, err := CoarseGeocoderHandler(opts)
+
+	if err != nil {
+		t.Fatalf("Failed to create handler, %v", err)
+	}
+
+	oversized := strings.Repeat("a", int(max_text_body_bytes)+100)
+	big_req := newTestRequest(url.Values{"query": []string{oversized}})
+	big_rsp := httptest.NewRecorder()
+	handler.ServeHTTP(big_rsp, big_req)
+
+	if big_rsp.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("Expected status %d for oversized body, got %d", http.StatusRequestEntityTooLarge, big_rsp.Code)
+	}
+
+	if stub.called {
+		t.Fatalf("Expected geocoder.Query not to be called for oversized body")
+	}
+
+	neg_req := newTestRequest(url.Values{
+		"query": []string{"SF"},
+		"page":  []string{"-1"},
+	})
+	neg_rsp := httptest.NewRecorder()
+	handler.ServeHTTP(neg_rsp, neg_req)
+
+	if neg_rsp.Code != http.StatusBadRequest {
+		t.Fatalf("Expected status %d for negative page, got %d", http.StatusBadRequest, neg_rsp.Code)
+	}
+
+	if stub.called {
+		t.Fatalf("Expected geocoder.Query not to be called for negative page")
+	}
 }

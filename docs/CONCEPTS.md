@@ -47,7 +47,7 @@ A place's **hierarchy** records the chain of places that contain it. At query ti
 
 A single place can have dozens of names across languages and contexts. `geocoder` preserves both the **language** (3-letter code) and the **tag** (classification). When ranking text matches, tag priority orders matches roughly as:
 
-1. `concordance`
+1. `concordances`
 2. `preferred`
 3. `official`
 4. `variant`

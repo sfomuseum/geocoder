@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	defaultBlockSize int64 = 64 * 1024
-	defaultMaxBlocks int   = 128
+	defaultBlockSize   int64 = 64 * 1024
+	defaultMaxBlocks   int   = 128
+	maxFullBodyDiscard int64 = 16 * 1024 * 1024
 )
 
 type cachedBlock struct {
@@ -183,6 +184,10 @@ func (f *HTTPFile) readBlock(block_idx int64) ([]byte, error) {
 	}
 
 	if rsp.StatusCode == http.StatusOK && start > 0 {
+		if start > maxFullBodyDiscard {
+			return nil, fmt.Errorf("remote server ignored Range request and offset %d exceeds %d-byte fallback cap", start, maxFullBodyDiscard)
+		}
+
 		if _, err := io.CopyN(io.Discard, rsp.Body, start); err != nil {
 			return nil, err
 		}

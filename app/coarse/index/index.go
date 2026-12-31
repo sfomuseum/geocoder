@@ -54,6 +54,24 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 		defer opts.VectorCache.Close()
 	}
 
+	iter_closed := false
+	close_iter := func() error {
+		if iter_closed || opts.Iterator == nil {
+			return nil
+		}
+
+		iter_closed = true
+		return opts.Iterator.Close()
+	}
+
+	defer func() {
+		err := close_iter()
+
+		if err != nil {
+			logger.Error("Failed to close iterator", "error", err)
+		}
+	}()
+
 	t1 := time.Now()
 
 	if opts.IndexJuggling {
@@ -199,7 +217,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 
 	logger.Info("Indexing complete", "seen", opts.Iterator.Seen(), "time", time.Since(t1), "average (ms)", avg_tti())
 
-	err = opts.Iterator.Close()
+	err = close_iter()
 
 	if err != nil {
 		logger.Error("Failed to close iterator", "error", err)

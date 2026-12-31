@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -15,6 +16,11 @@ import (
 	"github.com/paulmach/orb/geojson"
 	geocoder_sql "github.com/sfomuseum/geocoder/coarse/sql"
 	"github.com/sfomuseum/geocoder/placeholder"
+)
+
+const (
+	max_query_bytes = 512
+	max_query_terms = 32
 )
 
 // Query executes a full-text or vector similarity query against the SQLite database and returns hydrated GeoJSON features.
@@ -40,18 +46,20 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 
 	if len(req.QueryEmbeddings) == 0 {
 
-		if utf8.RuneCountInString(req.Query) < g.min_query_length {
+		trimmed := strings.TrimSpace(req.Query)
+
+		if len(trimmed) > max_query_bytes {
+			return nil, nil, fmt.Errorf("Query exceeds maximum length of %d bytes", max_query_bytes)
+		}
+
+		if utf8.RuneCountInString(trimmed) < g.min_query_length {
 			return nil, nil, fmt.Errorf("Query below min query length")
 		}
 
-		query_str = g.prepareQuery(req.Query)
+		query_str = g.prepareQuery(trimmed)
 
 		if query_str == "" {
 			return nil, nil, fmt.Errorf("empty or invalid search term")
-		}
-
-		if utf8.RuneCountInString(query_str) < g.min_query_length {
-			return nil, nil, fmt.Errorf("Query below min query length")
 		}
 
 		logger = logger.With("query", query_str)
@@ -254,6 +262,10 @@ func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagi
 	sb.WriteString(fmt.Sprintf(" LIMIT %d", per_page))
 
 	if page > 1 {
+		if page-1 > math.MaxInt64/per_page {
+			return nil, nil, fmt.Errorf("Invalid page number: offset overflow")
+		}
+
 		offset := (page - 1) * per_page
 		sb.WriteString(fmt.Sprintf(" OFFSET %d", offset))
 	}
@@ -360,7 +372,12 @@ func (g *SQLGeocoder) prepareQuery(input string) string {
 		return ""
 	}
 
-	var sanitized []string
+	if len(words) > max_query_terms {
+		words = words[:max_query_terms]
+	}
+
+	sanitized := make([]string, 0, len(words))
+	rune_total := 0
 
 	for _, word := range words {
 
@@ -386,10 +403,16 @@ func (g *SQLGeocoder) prepareQuery(input string) string {
 
 		if clean != "" {
 			sanitized = append(sanitized, clean)
+			rune_total += utf8.RuneCountInString(clean)
 		}
 	}
 
 	if len(sanitized) == 0 {
+		return ""
+	}
+
+	// Enforce min_query_length on the sanitized content before quoting or appending '*'.
+	if rune_total < g.min_query_length {
 		return ""
 	}
 

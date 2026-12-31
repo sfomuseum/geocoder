@@ -2,6 +2,7 @@ package geocoder
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,10 @@ func StringBoundsToOrbBounds(str_bounds string) (*orb.Bound, error) {
 
 		if err != nil {
 			return nil, fmt.Errorf("Invalid coordinate '%s'", str_c)
+		}
+
+		if math.IsNaN(c) || math.IsInf(c, 0) {
+			return nil, fmt.Errorf("Coordinate '%s' must be a finite number", str_c)
 		}
 
 		parts[i] = c

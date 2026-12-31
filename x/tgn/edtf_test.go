@@ -18,7 +18,7 @@ func TestTgnToEdtfYear(t *testing.T) {
 		},
 		{
 			input:    -1,
-			expected: "-0000",
+			expected: "0000",
 			want_err: false,
 		},
 		{

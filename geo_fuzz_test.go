@@ -1,6 +1,7 @@
 package geocoder
 
 import (
+	"math"
 	"testing"
 )
 
@@ -8,7 +9,7 @@ import (
 // parses arbitrary client-supplied bounding box strings without panicking.
 //
 // For every fuzzed input, if parsing succeeds without an error, the returned
-// bounding box must be non-nil and non-empty.
+// bounding box must be non-nil, non-empty, and contain only finite numbers.
 //
 // Run directly with:
 //
@@ -22,6 +23,7 @@ func FuzzStringBoundsToOrbBounds(f *testing.F) {
 		"1,2,3",
 		"1,2,3,4,5",
 		"NaN,0,1,1",
+		"0,NaN,1,1",
 		"-Inf,0,Inf,1",
 		"not,a,bounding,box",
 	}
@@ -44,6 +46,19 @@ func FuzzStringBoundsToOrbBounds(f *testing.F) {
 
 		if bounds.IsEmpty() {
 			t.Fatalf("StringBoundsToOrbBounds(%q) returned empty bounds with nil error", input)
+		}
+
+		coords := []float64{
+			bounds.Min.X(),
+			bounds.Min.Y(),
+			bounds.Max.X(),
+			bounds.Max.Y(),
+		}
+
+		for i, c := range coords {
+			if math.IsNaN(c) || math.IsInf(c, 0) {
+				t.Fatalf("StringBoundsToOrbBounds(%q) returned non-finite coordinate at index %d: %v", input, i, c)
+			}
 		}
 	})
 }

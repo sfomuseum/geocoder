@@ -297,6 +297,14 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 // NewSQLGeocoderWithFS opens db_name from the given fs.FS using a SQLite VFS and returns a SQLGeocoder.
 func NewSQLGeocoderWithFS(ctx context.Context, db_fs fs.FS, db_name string) (Geocoder, error) {
 
+	if db_name == "" {
+		return nil, fmt.Errorf("Missing or empty database name")
+	}
+
+	if strings.ContainsAny(db_name, "?&#") || strings.Contains(db_name, "..") {
+		return nil, fmt.Errorf("Invalid database name '%s'", db_name)
+	}
+
 	vfs_name, vfs_fs, err := vfs.New(db_fs)
 
 	if err != nil {
@@ -311,7 +319,7 @@ func NewSQLGeocoderWithFS(ctx context.Context, db_fs fs.FS, db_name string) (Geo
 		}
 	}()
 
-	dsn := fmt.Sprintf("file:%s?vfs=%s", db_name, vfs_name)
+	dsn := fmt.Sprintf("file:%s?vfs=%s", url.PathEscape(db_name), vfs_name)
 	db, err := db_sql.Open("sqlite", dsn)
 
 	if err != nil {
@@ -344,6 +352,10 @@ func NewSQLGeocoderWithFS(ctx context.Context, db_fs fs.FS, db_name string) (Geo
 
 // NewSQLGeocoderWithOptions validates opts.Database and constructs a SQLGeocoder.
 func NewSQLGeocoderWithOptions(ctx context.Context, opts *NewSQLGeocoderOptions) (Geocoder, error) {
+
+	if opts == nil || opts.Database == nil {
+		return nil, fmt.Errorf("Missing database options or connection")
+	}
 
 	err := opts.Database.PingContext(ctx)
 
@@ -642,7 +654,7 @@ func (g *SQLGeocoder) tableName(label string) string {
 	return t.Name()
 }
 
-func (g *SQLGeocoder) storeIdentifier(ctx context.Context, tx *db_sql.Tx, id string, pending map[string]int64) (int64, error) {
+func (g *SQLGeocoder) storeIdentifier(ctx context.Context, tx *db_sql.Tx, id string, pending map[string]int64) (int64, bool, error) {
 
 	g.identifier_mu.Lock()
 	defer g.identifier_mu.Unlock()
@@ -651,14 +663,14 @@ func (g *SQLGeocoder) storeIdentifier(ctx context.Context, tx *db_sql.Tx, id str
 		pending_id, ok := pending[id]
 
 		if ok {
-			return pending_id, nil
+			return pending_id, false, nil
 		}
 	}
 
 	record_id, err := g.retrieveInt64IdentifierTx(ctx, tx, id)
 
 	if err == nil {
-		return record_id, nil
+		return record_id, false, nil
 	}
 
 	record_id = atomic.AddInt64(&g.identifier_counter, 1)
@@ -668,17 +680,17 @@ func (g *SQLGeocoder) storeIdentifier(ctx context.Context, tx *db_sql.Tx, id str
 	_, err = tx.ExecContext(ctx, q, record_id, id)
 
 	if err != nil {
-		return 0, fmt.Errorf("Failed to store identifier %s, %w", id, err)
+		return 0, false, fmt.Errorf("Failed to store identifier %s, %w", id, err)
 	}
 
 	if pending != nil {
 		pending[id] = record_id
-		return record_id, nil
+		return record_id, true, nil
 	}
 
 	g.identifier_cache.Store(id, record_id)
 	g.identifier_str_cache.Store(record_id, id)
-	return record_id, nil
+	return record_id, true, nil
 }
 
 func (g *SQLGeocoder) retrieveStringIdentifier(ctx context.Context, id int64) (string, error) {

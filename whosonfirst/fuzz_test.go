@@ -35,6 +35,9 @@ func FuzzParseLangTag(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, input string) {
 
+		// Clear cache entry on exit so long fuzz runs do not grow langtag_map without bound.
+		defer langtag_map.Delete(input)
+
 		lang1, tag1, err1 := ParseLangTag(input)
 		lang2, tag2, err2 := ParseLangTag(input)
 

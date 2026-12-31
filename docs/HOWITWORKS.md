@@ -37,7 +37,7 @@ Before indexing or querying, text passes through `placeholder.Normalize`:
 3. **Punctuation replacement & apostrophe folding**: all Unicode punctuation becomes a space, curly apostrophes (`’`) fold to straight apostrophes (`'`), and straight apostrophes are preserved.
 4. **Whitespace collapsing & trimming**: collapses repeated spaces via `strings.Join(strings.Fields(input), " ")` so `Normalize` is idempotent for all byte sequences.
 
-`placeholder.Tokenize` then collapses whitespace, lowercases tokens, and—when the first token starts with a "major-to-minor" script character (Hebrew, Arabic, Korean, Cyrillic, etc.)—reverses the token order to improve FTS5 ranking behavior.
+`placeholder.Tokenize` then lowercases tokens and—when the first token starts with a "major-to-minor" script character (Hebrew, Arabic, Korean, Cyrillic, etc.)—reverses the token order to improve FTS5 ranking behavior.
 
 Diacritics are intentionally preserved in FTS5 (`remove_diacritics 0`), and `_` is treated as a token character so normalized machine tags (`key__value`) remain searchable as single tokens.
 
@@ -65,7 +65,7 @@ Inside a single SQLite transaction, `addRecords`:
 
 1. Prepares reusable statements for `records`, `placetypes_alt`, `ancestors`, `bounds`, `dates`, `tokens`, `embeddings` (delete + upsert), and `embeddings_records`.
 2. Syncs `identifier_counter` from `SELECT COALESCE(MAX(id), 0) FROM identifiers`.
-3. Iterates sequentially through the batch, assigning integer IDs via `storeIdentifier` (updating both `identifier_cache` and `identifier_str_cache`) and deduplicating hierarchy/ancestor IDs with maps.
+3. Iterates sequentially through the batch, assigning integer IDs via `storeIdentifier` (staging newly created IDs in a transaction-local `pending_ids` map that is promoted to `identifier_cache` and `identifier_str_cache` only after `tx.Commit()` succeeds), clearing existing child rows (`placetypes_alt`, `ancestors`, `bounds`, `tokens`) before re-insert, and deduplicating hierarchy/ancestor IDs with maps.
 4. Inserts the record row, alternate placetypes, deduplicated ancestor IDs, bounding boxes, EDTF-derived Unix date boundaries (parsed once each in `Record.DateRanges()`), tokens, and any vector embeddings (using Snowflake IDs for `embeddings_records.id` and `embeddings.rowid`).
 5. Commits the transaction, or rolls back on any error.
 
@@ -96,7 +96,7 @@ Indexing TGN XML archives runs in two passes:
 
 `app/coarse/server` mounts:
 
-* `POST /api/query/` (optionally under `-prefix`): handled by `http/api.CoarseGeocoderHandler`. Accepts form-encoded POST parameters (`query`, `query-embeddings`, `country`, `belongs-to`, `placetype`, `lang`, `tag`, `bounds`, `date-starts`, `date-ends`, `source`, `page`), enforces `QueryTimeout`, and returns `{ "pagination": ..., "results": <FeatureCollection> }`.
+* `POST /api/query/` (optionally under `-prefix`): handled by `http/api.CoarseGeocoderHandler`. Accepts form-encoded POST parameters (`query`, `query-embeddings`, `country`, `belongs-to`, `placetype`, `lang`, `tag`, `bounds`, `date-starts`, `date-ends`, `source`, `page`), enforces `http.MaxBytesReader` (`8 KB` for text-only servers, `32 KB` when `AllowQueryEmbeddings` is enabled, returning `413`), sets `X-Content-Type-Options: nosniff`, enforces `QueryTimeout`, and returns `{ "pagination": ..., "results": <FeatureCollection> }`. Go callers can also set `QueryRequest.OmitTotalCount` to skip `COUNT(*) OVER()`.
 * `/` and `/map.json` (when `-demo` is set): serves the embedded `http/www/demo` app using Leaflet and MarkerCluster.
 
 Optional client-side vector search loads `wllama.js`, `wllama.wasm`, and `bert-bge-small/ggml-model-f16.gguf` in the browser (`http/www/demo/javascript/embeddings.js`) to compute embeddings locally and submit them as `query-embeddings`.
@@ -104,4 +104,4 @@ Optional client-side vector search loads `wllama.js`, `wllama.wasm`, and `bert-b
 ## 6. Virtual Filesystems (`x/fs` and `x/vfs`)
 
 * **`x/fs`**: Embeds a SQLite database into the binary via `go:embed` and opens it read-only through `modernc.org/sqlite/vfs`.
-* **`x/vfs`**: Implements `fs.FS` (`RemoteHTTPFS`) and `fs.File` / `io.ReaderAt` / `io.Seeker` (`HTTPFile`) using HTTP `HEAD` (for `Content-Length`) and `Range: bytes=...` `GET` requests, backed by a bounded LRU cache of 64 KB aligned blocks (`defaultMaxBlocks = 128`). If a server ignores `Range` and returns `200 OK`, leading bytes before `off` are discarded before reading the requested block.
+* **`x/vfs`**: Implements `fs.FS` (`RemoteHTTPFS`) and `fs.File` / `io.ReaderAt` / `io.Seeker` (`HTTPFile`) using HTTP `HEAD` (for `Content-Length`, rejecting negative values) and `Range: bytes=...` `GET` requests, backed by a bounded LRU cache of 64 KB aligned blocks (`defaultMaxBlocks = 128`). If a server ignores `Range` and returns `200 OK`, leading bytes before the block's `start` offset are discarded (up to a 16 MB fallback cap) before reading the requested block.

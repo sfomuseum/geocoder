@@ -12,8 +12,13 @@ func TgnToEdtfYear(tgn_year int) (string, error) {
 		// Positive year: format directly to a minimum of 4 digits padded with zeros
 		return fmt.Sprintf("%04d", tgn_year), nil
 	} else if tgn_year < 0 {
-		// Negative year: shift by 1 for astronomical year zero alignment
+		// Negative year: shift by 1 for astronomical year zero alignment.
+		// 1 BCE (-1) maps to canonical EDTF/ISO 8601-1 "0000" (no leading minus).
 		shifted := tgn_year + 1
+
+		if shifted == 0 {
+			return "0000", nil
+		}
 
 		// Take the absolute value for padding math
 		abs_year := int(math.Abs(float64(shifted)))

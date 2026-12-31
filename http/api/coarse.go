@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -40,10 +41,22 @@ type CoarseGeocoderHandlerOptions struct {
 	AllowQueryEmbeddings bool
 }
 
+const (
+
+	max_text_body_bytes int64 = 8 << 10
+	max_emb_body_bytes  int64 = 32 << 10
+)
+
 // CoarseGeocoderHandler creates an HTTP handler that exposes the geocoder as a REST API.
 // The handler validates request parameters, performs a query and returns the results in
 // JSON format.
 func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, error) {
+
+	max_body_bytes := max_text_body_bytes
+
+	if opts.AllowQueryEmbeddings {
+		max_body_bytes = max_emb_body_bytes
+	}
 
 	fn := func(rsp http.ResponseWriter, req *http.Request) {
 
@@ -54,7 +67,22 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 			return
 		}
 
-		req.Body = http.MaxBytesReader(rsp, req.Body, 1<<20)
+		req.Body = http.MaxBytesReader(rsp, req.Body, max_body_bytes)
+
+		err := req.ParseForm()
+
+		if err != nil {
+			var max_bytes_err *http.MaxBytesError
+			if errors.As(err, &max_bytes_err) {
+				logger.Warn("Request body exceeds maximum size", "limit", max_body_bytes)
+				http.Error(rsp, "Request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+
+			logger.Error("Failed to parse form", "error", err)
+			http.Error(rsp, "Invalid request body", http.StatusBadRequest)
+			return
+		}
 
 		query_req := &coarse.QueryRequest{}
 
@@ -299,6 +327,11 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 			return
 		}
 
+		if page < 0 {
+			http.Error(rsp, "Invalid page number", http.StatusBadRequest)
+			return
+		}
+
 		if page > 0 {
 			pg_opts.Pointer(page)
 		}
@@ -325,6 +358,7 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 		}
 
 		rsp.Header().Set("Content-type", "application/json")
+		rsp.Header().Set("X-Content-Type-Options", "nosniff")
 		enc := json.NewEncoder(rsp)
 
 		err = enc.Encode(api_rsp)

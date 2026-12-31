@@ -54,9 +54,17 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 	}
 
 	t1 := time.Now()
+	committed := false
 
 	defer func() {
-		tx.Rollback()
+		if !committed {
+			tx.Rollback()
+
+			for _, rec := range records {
+				g.hash_cache.Delete(rec.Id)
+			}
+		}
+
 		logger.Debug("Time to bulk index records", "count", records_count, "time", time.Since(t1))
 	}()
 
@@ -212,13 +220,13 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 		rec_logger := logger.With("counter", fmt.Sprintf("%d/%d", record_i+1, records_count), "id", rec.Id)
 		rec_logger.Debug("Process (add) record")
 
-		record_id, err := g.storeIdentifier(ctx, tx, rec.Id, pending_ids)
+		record_id, record_is_new, err := g.storeIdentifier(ctx, tx, rec.Id, pending_ids)
 
 		if err != nil {
 			return err
 		}
 
-		parent_id, err := g.storeIdentifier(ctx, tx, rec.ParentId, pending_ids)
+		parent_id, _, err := g.storeIdentifier(ctx, tx, rec.ParentId, pending_ids)
 
 		if err != nil {
 			return err
@@ -238,7 +246,7 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 
 				seen_others[other_id] = struct{}{}
 
-				anc_id, err := g.storeIdentifier(ctx, tx, other_id, pending_ids)
+				anc_id, _, err := g.storeIdentifier(ctx, tx, other_id, pending_ids)
 
 				if err != nil {
 					rec_logger.Error("Failed to store identifier for other ID", "other", other_id, "error", err)
@@ -254,11 +262,13 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 			}
 		}
 
-		for i, del_st := range child_del_stmts {
-			_, err = del_st.ExecContext(ctx, record_id)
+		if !record_is_new {
+			for i, del_st := range child_del_stmts {
+				_, err = del_st.ExecContext(ctx, record_id)
 
-			if err != nil {
-				return fmt.Errorf("Failed to clear %s rows for record %d, %w", child_tables[i], record_id, err)
+				if err != nil {
+					return fmt.Errorf("Failed to clear %s rows for record %d, %w", child_tables[i], record_id, err)
+				}
 			}
 		}
 
@@ -375,16 +385,25 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 						return fmt.Errorf("Failed to serialize embeddings, %w", err)
 					}
 
-					vrec_id, err := g.uidForVectorRecord(ctx, tx, record_id, v.Model, e.Language, e.Tag)
+					var vrec_id int64
 
-					if err != nil {
-						return fmt.Errorf("Failed to derive UID for vector record, %w", err)
-					}
+					if record_is_new {
+						new_id := snowflake_node.Generate()
+						vrec_id = new_id.Int64()
+					} else {
+						existing_id, err := g.uidForVectorRecord(ctx, tx, record_id, v.Model, e.Language, e.Tag)
 
-					_, err = vec_del_st.ExecContext(ctx, vrec_id)
+						if err != nil {
+							return fmt.Errorf("Failed to derive UID for vector record, %w", err)
+						}
 
-					if err != nil {
-						return fmt.Errorf("Failed to delete row (%d) from embeddings, %w", vrec_id, err)
+						vrec_id = existing_id
+
+						_, err = vec_del_st.ExecContext(ctx, vrec_id)
+
+						if err != nil {
+							return fmt.Errorf("Failed to delete row (%d) from embeddings, %w", vrec_id, err)
+						}
 					}
 
 					switch g.vector_compression {
@@ -413,6 +432,8 @@ func (g *SQLGeocoder) addRecords(ctx context.Context, records ...*Record) error 
 	if err != nil {
 		return fmt.Errorf("Failed to commit transaction, %w", err)
 	}
+
+	committed = true
 
 	for str_id, int_id := range pending_ids {
 		g.identifier_cache.Store(str_id, int_id)

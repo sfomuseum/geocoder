@@ -17,26 +17,39 @@ func normalizeNFKC(s string) string {
 // Unicode characters**, not escape sequences.
 var majorMinor = regexp.MustCompile(`[\x{0591}-\x{07FF}\x{1100}-\x{11FF}\x{3130}-\x{318F}\x{A960}-\x{A97F}\x{AC00}-\x{D7AF}\x{D7B0}-\x{D7FF}\x{0400}-\x{04FF}]`)
 
+func isASCII(s string) bool {
+
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+
+	return true
+}
+
 // Normalize normalises an arbitrary string for tokenisation.  The
 // normalisation pipeline includes:
 //
-//  1. Replacing invalid UTF-8 byte sequences with U+FFFD
-//  2. NFKC Unicode normalisation
-//  3. Replacing punctuation with spaces and folding curly apostrophes ('’' → '\'')
-//  4. Collapsing repeated whitespace and trimming leading/trailing spaces
+//  1. Fast-path skipping UTF-8 validation and NFKC for pure ASCII strings
+//  2. Replacing invalid UTF-8 byte sequences with U+FFFD (non-ASCII only)
+//  3. NFKC Unicode normalisation (non-ASCII only)
+//  4. Replacing punctuation with spaces and folding curly apostrophes ('’' → '\'')
+//  5. Collapsing repeated whitespace and trimming leading/trailing spaces
 //
 // The function is idempotent for all byte sequences – calling it repeatedly
 // yields the exact same result – and is suitable for use with any Unicode text.
 func Normalize(input string) string {
 
-	// 1. Sanitize invalid UTF-8 before NFKC so the replacement rune is present
-	//    on the first pass; otherwise norm.NFKC.String can defer decomposition
-	//    of adjacent runes (e.g. "\xf5ٷ") until a second call.
-	input = strings.ToValidUTF8(input, "\uFFFD")
-
-	// 2. Apply NFKC compatibility composition so equivalent forms (full-width
-	//    ASCII, ligatures, decomposed accents) map to one canonical string.
-	input = normalizeNFKC(input)
+	// 1-3. For non-ASCII strings, sanitize invalid UTF-8 before NFKC so the
+	//      replacement rune is present on the first pass; otherwise
+	//      norm.NFKC.String can defer decomposition of adjacent runes
+	//      (e.g. "\xf5ٷ") until a second call. Pure ASCII is already valid
+	//      UTF-8 and NFKC-canonical.
+	if !isASCII(input) {
+		input = strings.ToValidUTF8(input, "\uFFFD")
+		input = normalizeNFKC(input)
+	}
 
 	// 3. Replace punctuation with spaces while preserving apostrophes. Curly
 	//    apostrophes (U+2019) are folded to straight ASCII apostrophes (U+0027)

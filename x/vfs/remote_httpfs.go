@@ -55,6 +55,10 @@ func (f *RemoteHTTPFS) Open(name string) (fs.File, error) {
 		return nil, fmt.Errorf("invalid Content-Length header format: %w", err)
 	}
 
+	if size < 0 {
+		return nil, fmt.Errorf("invalid negative Content-Length: %d", size)
+	}
+
 	if rsp.Header.Get("Accept-Ranges") == "none" {
 		slog.Warn("Server explicitly explicitly states Accept-Ranges: none. Range reads may fail.")
 	}
