@@ -126,17 +126,14 @@ func TestHTTPFileReadAtAndSeek(t *testing.T) {
 
 	wg := new(sync.WaitGroup)
 
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
+	for range 8 {
 
-		go func() {
-
-			defer wg.Done()
+		wg.Go(func() {
 
 			_, _ = http_file.Seek(0, io.SeekStart)
 			local_buf := make([]byte, 4)
 			_, _ = http_file.Read(local_buf)
-		}()
+		})
 	}
 
 	wg.Wait()
