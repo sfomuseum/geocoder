@@ -1,5 +1,7 @@
 # How It Works
 
+_Note: This document was originally written by machines. It has been reviewed and approved by humans._
+
 This document traces the concrete mechanics of indexing, storing, querying, and serving data in `sfomuseum/geocoder`.
 
 ## 1. Database Schema
@@ -26,16 +28,17 @@ Bulk indexing millions of records is dramatically faster without maintaining sec
 1. **`PreIndex`** runs `coarse/sql/pre_index.sqlite.schema`, dropping FTS5 triggers, `tokens_fts`, and secondary indexes.
 2. Records are inserted in batches inside SQLite transactions (default batch size: `5000`).
 3. **`Flush`** writes any remaining buffered records.
-4. **`PostIndex`** runs `coarse/sql/post_index.sqlite.schema`: deduplicates `ancestors` and `placetypes_alt`, recreates all indexes (including covering indexes on `tokens` and `bounds`), creates and populates `tokens_fts`, installs `AFTER INSERT` / `AFTER DELETE` triggers, runs `PRAGMA optimize`, and optimizes `tokens_fts`.
+4. **`PostIndex`** runs `coarse/sql/post_index.sqlite.schema`: deduplicates `ancestors` and `placetypes_alt` via table rebuild (`CREATE TABLE *_new` + `INSERT INTO ... SELECT ... GROUP BY` + `DROP TABLE` + `ALTER TABLE ... RENAME TO`), recreates all indexes (including covering indexes on `tokens` and `bounds`), creates and populates `tokens_fts`, installs `AFTER INSERT` / `AFTER DELETE` triggers, runs `PRAGMA optimize`, and optimizes `tokens_fts`.
 
 ## 2. Tokenization & Normalization (`placeholder/tokenize.go`)
 
 Before indexing or querying, text passes through `placeholder.Normalize`:
 
-1. **Invalid UTF-8 sanitization**: replaces malformed bytes with `U+FFFD` (`strings.ToValidUTF8`) before NFKC normalization.
-2. **NFKC Unicode normalization** (`golang.org/x/text/unicode/norm`).
-3. **Punctuation replacement & apostrophe folding**: all Unicode punctuation becomes a space, curly apostrophes (`’`) fold to straight apostrophes (`'`), and straight apostrophes are preserved.
-4. **Whitespace collapsing & trimming**: collapses repeated spaces via `strings.Join(strings.Fields(input), " ")` so `Normalize` is idempotent for all byte sequences.
+1. **ASCII fast-path (`isASCII`)**: skips UTF-8 sanitization and NFKC normalization when every byte is `< 0x80`.
+2. **Invalid UTF-8 sanitization**: replaces malformed bytes with `U+FFFD` (`strings.ToValidUTF8`) before NFKC normalization (non-ASCII only).
+3. **NFKC Unicode normalization** (`golang.org/x/text/unicode/norm`, non-ASCII only).
+4. **Punctuation replacement & apostrophe folding**: all Unicode punctuation becomes a space, curly apostrophes (`’`) fold to straight apostrophes (`'`), and straight apostrophes are preserved.
+5. **Whitespace collapsing & trimming**: collapses repeated spaces via `strings.Join(strings.Fields(input), " ")` so `Normalize` is idempotent for all byte sequences.
 
 `placeholder.Tokenize` then lowercases tokens and—when the first token starts with a "major-to-minor" script character (Hebrew, Arabic, Korean, Cyrillic, etc.)—reverses the token order to improve FTS5 ranking behavior.
 
@@ -65,8 +68,8 @@ Inside a single SQLite transaction, `addRecords`:
 
 1. Prepares reusable statements for `records`, `placetypes_alt`, `ancestors`, `bounds`, `dates`, `tokens`, `embeddings` (delete + upsert), and `embeddings_records`.
 2. Syncs `identifier_counter` from `SELECT COALESCE(MAX(id), 0) FROM identifiers`.
-3. Iterates sequentially through the batch, assigning integer IDs via `storeIdentifier` (staging newly created IDs in a transaction-local `pending_ids` map that is promoted to `identifier_cache` and `identifier_str_cache` only after `tx.Commit()` succeeds), clearing existing child rows (`placetypes_alt`, `ancestors`, `bounds`, `tokens`) before re-insert, and deduplicating hierarchy/ancestor IDs with maps.
-4. Inserts the record row, alternate placetypes, deduplicated ancestor IDs, bounding boxes, EDTF-derived Unix date boundaries (parsed once each in `Record.DateRanges()`), tokens, and any vector embeddings (using Snowflake IDs for `embeddings_records.id` and `embeddings.rowid`).
+3. Iterates sequentially through the batch, assigning integer IDs via `storeIdentifier` (which returns `is_new` and stages newly created IDs in a transaction-local `pending_ids` map promoted to `identifier_cache` and `identifier_str_cache` only after `tx.Commit()` succeeds), clearing existing child rows (`placetypes_alt`, `ancestors`, `bounds`, `tokens`) only when `!record_is_new`, and deduplicating hierarchy/ancestor IDs with maps.
+4. Inserts the record row, alternate placetypes, deduplicated ancestor IDs, bounding boxes, EDTF-derived Unix date boundaries (parsed once each in `Record.DateRanges()`), tokens, and any vector embeddings (generating Snowflake IDs directly when `record_is_new` is `true`, and otherwise looking up/deleting existing `embeddings_records` rows first).
 5. Commits the transaction, or rolls back on any error.
 
 ### Getty TGN (`cmd/wof-coarse-geocoder-index-tgn`)
@@ -79,7 +82,7 @@ Indexing TGN XML archives runs in two passes:
 ## 4. Query Pipeline (`coarse/geocoder_sql_query.go`)
 
 1. **Query mode selection**:
-   * **Text query** (empty `QueryEmbeddings`): enforces `min_query_length` (2 runes via `utf8.RuneCountInString`), prepares the FTS5 string via `prepareQuery` (normalizing, keeping letters/numbers/apostrophes, double-quoting every sanitized term so FTS5 keywords like `AND`/`OR`/`NOT`/`NEAR`, hyphens, and apostrophes are treated as literals, and appending `*` to the final term for prefix matching; machine tags translate `:` → `_`, `=` → `__`, strip unsafe characters, and are double-quoted). Joins `tokens_fts → tokens → records` with `WHERE f.token MATCH ?`.
+   * **Text query** (empty `QueryEmbeddings`): trims input, rejects queries exceeding `max_query_bytes = 512`, enforces `min_query_length` (2 runes via `utf8.RuneCountInString` on both trimmed input and sanitized terms before quoting/`*`), prepares the FTS5 string via `prepareQuery` (normalizing, capping at `max_query_terms = 32`, keeping letters/numbers/marks/apostrophes, double-quoting every sanitized term so FTS5 keywords like `AND`/`OR`/`NOT`/`NEAR`, hyphens, and apostrophes are treated as literals, and appending `*` to the final term for prefix matching; machine tags translate `:` → `_`, `=` → `__`, strip unsafe characters, and are double-quoted). Joins `tokens_fts → tokens → records` with `WHERE f.token MATCH ?`.
    * **Vector query** (non-empty `QueryEmbeddings`): serializes the float32 slice as a little-endian binary BLOB via `geocoder_sql.SerializeFloat32` and uses a CTE `WITH vector_matches AS (SELECT rowid, distance FROM embeddings WHERE embedding MATCH ? AND k = ?)` (default `k = 50`), joining `embeddings_records → records`. Note that `k` is applied before outer SQL `WHERE` filters.
 2. **Dynamic joins & `EXISTS` filters**: `dates` and `source` (`identifiers`) are joined only when requested; `placetypes_alt`, `ancestors`/`identifiers`, and `bounds` use short-circuiting `EXISTS (SELECT 1 FROM ...)` subqueries to avoid row amplification before `GROUP BY r.id`. Filters are collected in a slice and joined with `AND`.
    * `source` escapes SQL `LIKE` wildcards (`\`, `%`, `_`) and uses `ESCAPE '\'`.
@@ -89,7 +92,7 @@ Indexing TGN XML archives runs in two passes:
    2. Relevance (`MIN(f.rank)` + best token tag priority for text; `MIN(vm.distance)` for vector).
    3. `population_rank DESC`.
    4. Placetype specificity (`microhood`/`neighbourhood` → `borough` → `locality` → … → `country` → `empire`).
-4. **Pagination**: Computes total matches via `COUNT(*) OVER() as total_count` (or skips it with `0 as total_count` when `QueryRequest.OmitTotalCount` is `true`) and slices with `LIMIT`/`OFFSET`.
+4. **Pagination**: Computes total matches via `COUNT(*) OVER() as total_count` (or skips it with `0 as total_count` when `QueryRequest.OmitTotalCount` is `true`) and slices with `LIMIT`/`OFFSET` (guarding `(page - 1) * per_page` against `int64` overflow).
 5. **Hydration (`assignExtraBatch`)**: Across the returned page of GeoJSON `Feature` values, batches lookups into four flat `IN (?, ...)` queries (string identifiers via cache + DB, bounds, alternate placetypes, and ancestor names via `identifiers JOIN records`), then assigns `geocoder:id`, `geocoder:parent_id`, `geocoder:label` (falling back to `geocoder:name` when there are no ancestors), `wof:placetype_alt`, and `bbox` in memory.
 
 ## 5. HTTP API & Demo UI

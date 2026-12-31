@@ -1,5 +1,7 @@
 # Concepts
 
+_Note: This document was originally written by machines. It has been reviewed and approved by humans._
+
 This document explains the core ideas behind `sfomuseum/geocoder` in plain, practical terms. It assumes technical familiarity with software and databases, but does not require deep background in geospatial engineering or Who's On First internals.
 
 ## What Is a "Coarse" Geocoder?

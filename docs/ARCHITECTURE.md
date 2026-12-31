@@ -1,5 +1,7 @@
 # Architecture
 
+_Note: This document was originally written by machines. It has been reviewed and approved by humans._
+
 This document is for Go developers working with or extending `sfomuseum/geocoder`. It explains how the packages fit together, the main extension points, and the practical trade-offs to keep in mind when reading or modifying the code.
 
 ## High-Level Shape
@@ -73,7 +75,7 @@ To index a dataset other than Who's On First or TGN:
 
 * **Single SQLite connection (`SetMaxOpenConns(1)`)**: Both `NewSQLGeocoder` and `NewSQLGeocoderWithFS` cap open connections to `1`. SQLite allows only one writer at a time, and limiting connections avoids `SQLITE_BUSY` errors and keeps in-memory `:memory:` databases consistent.
 * **Sequential batch writes in `SQLGeocoder.addRecords`**: Uses a single `*sql.Tx` and prepared statements (`rec_st`, `pt_st`, `anc_st`, `bounds_st`, `date_st`, `tok_st`, `vec_del_st`, `vec_st`, `vrec_st`) in a sequential loop (default `DEFAULT_BATCH_SIZE` is `5000`). Re-indexing a record clears its child rows (`placetypes_alt`, `ancestors`, `bounds`, `tokens`) before re-inserting so updates don't duplicate rows. `bulk_workers` / `BulkWorkers` are retained for API compatibility but unused by the sequential writer.
-* **Bidirectional identifier cache & hash cache**: `identifier_cache` (`string → int64`) and `identifier_str_cache` (`int64 → string`) are populated on lookup and after batch `tx.Commit()` succeeds (new batch IDs are staged in a transaction-local `pending_ids` map so rollbacks never pollute the caches). `hash_cache` reuses the SHA-256 hash computed in `HasRecordHashChanged` when the record is subsequently written in `addRecords`.
+* **Bidirectional identifier cache & hash cache**: `identifier_cache` (`string → int64`) and `identifier_str_cache` (`int64 → string`) are populated on lookup and after batch `tx.Commit()` succeeds (new batch IDs are staged in a transaction-local `pending_ids` map so rollbacks never pollute the caches). `hash_cache` reuses the SHA-256 hash computed in `HasRecordHashChanged` when the record is subsequently written in `addRecords`, and deletes batch entries on rollback (tracked via `committed`).
 * **Vector query `k` caveat**: In `SQLGeocoder.Query`, the `sqlite-vec` `vector_matches` CTE selects the top `k` (default `50`) global nearest neighbors *before* outer SQL `WHERE` filters are applied. Vectors are stored and queried as little-endian binary BLOBs via `geocoder_sql.SerializeFloat32`.
 * **Embedded DB filenames (`x/fs`)**: `cmd/wof-coarse-geocoder-query-fs` expects `sfomuseum_arch.db` and `cmd/wof-coarse-geocoder-server-fs` expects `sfomuseum_wof.db`.
 * **Batched query hydration (`assignExtraBatch`)**: `Query` hydrates the returned page using four flat `IN (?, ...)` helper queries (`retrieveStringIdentifiersBatch`, `retrieveBoundsBatch`, `retrievePlacetypesAltBatch`, `retrieveAncestorLabelsBatch`) instead of per-feature N+1 lookups.
