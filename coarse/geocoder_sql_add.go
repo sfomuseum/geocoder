@@ -16,6 +16,7 @@ import (
 	geocoder_sql "github.com/sfomuseum/geocoder/coarse/sql"
 )
 
+// AddRecord queues rec in memory and flushes the batch once batch_size records are buffered.
 func (g *SQLGeocoder) AddRecord(ctx context.Context, rec *Record) error {
 
 	g.mu.Lock()

@@ -27,10 +27,12 @@ var loadLanguagesMap = sync.OnceValues(func() (map[string]string, error) {
 	return lang_map, nil
 })
 
+// TgnToWhosOnFirstLanguagesMap returns the mapping of Getty TGN language names to Who's On First language tags.
 func TgnToWhosOnFirstLanguagesMap() (map[string]string, error) {
 	return loadLanguagesMap()
 }
 
+// TgnToWhosOnFirstLanguage returns the Who's On First language code and tag for tgn_lang.
 func TgnToWhosOnFirstLanguage(tgn_lang string) (string, string) {
 
 	lang_map, err := loadLanguagesMap()

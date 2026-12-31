@@ -53,6 +53,7 @@ func RegisterGeocoder(ctx context.Context, scheme string, init_func GeocoderInit
 	return geocoder_registry.Register(ctx, scheme, init_func)
 }
 
+// MustRegisterGeocoder registers init_func for scheme and panics if registration fails.
 func MustRegisterGeocoder(ctx context.Context, scheme string, init_func GeocoderInitializationFunc) {
 	geocoder_registry.MustRegister(ctx, scheme, init_func)
 }

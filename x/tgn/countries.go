@@ -26,10 +26,12 @@ var loadCountriesMap = sync.OnceValues(func() (map[string]string, error) {
 	return co_map, nil
 })
 
+// TgnToWhosOnFirstCountryMap returns the mapping of Getty TGN country names to ISO 3166-1 alpha-2 codes.
 func TgnToWhosOnFirstCountryMap() (map[string]string, error) {
 	return loadCountriesMap()
 }
 
+// TgnToWhosOnFirstCountry returns the ISO country code for tgn_co, or "XZ" if unmapped.
 func TgnToWhosOnFirstCountry(tgn_co string) string {
 
 	co_map, err := loadCountriesMap()

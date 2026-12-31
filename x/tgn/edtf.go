@@ -5,6 +5,7 @@ import (
 	"math"
 )
 
+// TgnToEdtfYear converts a Getty TGN integer year (using -1 for 1 BCE, 1 for 1 CE) into an EDTF year string.
 func TgnToEdtfYear(tgn_year int) (string, error) {
 
 	if tgn_year > 0 {

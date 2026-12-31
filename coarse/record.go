@@ -147,6 +147,7 @@ func (r *Record) DateRanges() (*edtf.Timestamp, *edtf.Timestamp, *edtf.Timestamp
 	return start_outer, start_inner, end_inner, end_outer
 }
 
+// DateStartOuter returns the earliest (outer lower) EDTF timestamp parsed from Inception.
 func (r *Record) DateStartOuter() (*edtf.Timestamp, error) {
 
 	d, err := parser.ParseString(r.Inception)
@@ -170,6 +171,7 @@ func (r *Record) DateStartOuter() (*edtf.Timestamp, error) {
 	return d.Start.Lower.Timestamp, nil
 }
 
+// DateStartInner returns the latest (inner upper) EDTF timestamp parsed from Inception.
 func (r *Record) DateStartInner() (*edtf.Timestamp, error) {
 
 	d, err := parser.ParseString(r.Inception)
@@ -193,6 +195,7 @@ func (r *Record) DateStartInner() (*edtf.Timestamp, error) {
 	return d.Start.Upper.Timestamp, nil
 }
 
+// DateEndInner returns the earliest (inner lower) EDTF timestamp parsed from Cessation.
 func (r *Record) DateEndInner() (*edtf.Timestamp, error) {
 
 	d, err := parser.ParseString(r.Cessation)
@@ -216,6 +219,7 @@ func (r *Record) DateEndInner() (*edtf.Timestamp, error) {
 	return d.End.Lower.Timestamp, nil
 }
 
+// DateEndOuter returns the latest (outer upper) EDTF timestamp parsed from Cessation.
 func (r *Record) DateEndOuter() (*edtf.Timestamp, error) {
 
 	d, err := parser.ParseString(r.Cessation)

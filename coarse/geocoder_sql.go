@@ -43,11 +43,19 @@ func init() {
 	snowflake_node = n
 }
 
+// DEFAULT_BULK_WORKERS is the default value stored for SQLGeocoderOptions.BulkWorkers.
 const DEFAULT_BULK_WORKERS int = 50
+
+// DEFAULT_BATCH_SIZE is the number of records buffered before SQLGeocoder flushes a batch transaction.
 const DEFAULT_BATCH_SIZE int = 5000
+
+// DEFAULT_VECTOR_K is the default number of nearest-neighbor vector matches returned by SQLite-vec queries.
 const DEFAULT_VECTOR_K int = 50
+
+// DEFAULT_MIN_QUERY_LENGTH is the minimum allowed length for full-text search query strings.
 const DEFAULT_MIN_QUERY_LENGTH int = 2
 
+// SQLGeocoder implements Geocoder backed by a SQLite database with FTS5 and sqlite-vec support.
 type SQLGeocoder struct {
 	Geocoder
 	db                   *db_sql.DB
@@ -66,12 +74,17 @@ type SQLGeocoder struct {
 	identifier_mu        *sync.RWMutex
 }
 
+// NewSQLGeocoderOptions configures a SQLGeocoder constructed with an existing database connection.
 type NewSQLGeocoderOptions struct {
-	Database    *db_sql.DB
-	VFS         *vfs.FS
+	// Database is the open database/sql connection to use.
+	Database *db_sql.DB
+	// VFS optionally holds the registered SQLite VFS instance to close when the geocoder closes.
+	VFS *vfs.FS
+	// BulkWorkers configures the bulk worker count recorded on the geocoder.
 	BulkWorkers int
 }
 
+// NewSQLGeocoder opens a SQLite database configured by uri and returns a SQLGeocoder.
 func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 
 	u, err := url.Parse(uri)
@@ -239,6 +252,7 @@ func NewSQLGeocoder(ctx context.Context, uri string) (Geocoder, error) {
 	return NewSQLGeocoderWithOptions(ctx, opts)
 }
 
+// NewSQLGeocoderWithFS opens db_name from the given fs.FS using a SQLite VFS and returns a SQLGeocoder.
 func NewSQLGeocoderWithFS(ctx context.Context, db_fs fs.FS, db_name string) (Geocoder, error) {
 
 	vfs_name, vfs_fs, err := vfs.New(db_fs)
@@ -265,6 +279,7 @@ func NewSQLGeocoderWithFS(ctx context.Context, db_fs fs.FS, db_name string) (Geo
 	return NewSQLGeocoderWithOptions(ctx, opts)
 }
 
+// NewSQLGeocoderWithOptions validates opts.Database and constructs a SQLGeocoder.
 func NewSQLGeocoderWithOptions(ctx context.Context, opts *NewSQLGeocoderOptions) (Geocoder, error) {
 
 	err := opts.Database.PingContext(ctx)
@@ -307,6 +322,7 @@ func NewSQLGeocoderWithOptions(ctx context.Context, opts *NewSQLGeocoderOptions)
 	return g, nil
 }
 
+// PreIndex drops secondary indexes and FTS structures to speed up bulk indexing.
 func (g *SQLGeocoder) PreIndex(ctx context.Context) error {
 
 	driver := sql.Driver(g.db)
@@ -328,6 +344,7 @@ func (g *SQLGeocoder) PreIndex(ctx context.Context) error {
 	}
 }
 
+// PostIndex flushes pending records, deduplicates auxiliary tables, rebuilds indexes, and populates FTS5.
 func (g *SQLGeocoder) PostIndex(ctx context.Context) error {
 
 	driver := sql.Driver(g.db)
@@ -355,6 +372,7 @@ func (g *SQLGeocoder) PostIndex(ctx context.Context) error {
 	}
 }
 
+// HasRecordHashChanged reports whether rec exists in the database and whether its content hash differs.
 func (g *SQLGeocoder) HasRecordHashChanged(ctx context.Context, rec *Record) (bool, bool, error) {
 
 	compare_hash, err := rec.Hash()
@@ -391,6 +409,7 @@ func (g *SQLGeocoder) HasRecordHashChanged(ctx context.Context, rec *Record) (bo
 	}
 }
 
+// RecordExists reports whether a record with the supplied string identifier exists in the database.
 func (g *SQLGeocoder) RecordExists(ctx context.Context, id string) (bool, error) {
 
 	record_id, err := g.retrieveInt64IdentifierDb(ctx, id)
@@ -419,6 +438,7 @@ func (g *SQLGeocoder) RecordExists(ctx context.Context, id string) (bool, error)
 
 // AddRecord has been moved in to geocoder_sql_add.go
 
+// RemoveRecord deletes the record identified by id and all of its dependent rows in a transaction.
 func (g *SQLGeocoder) RemoveRecord(ctx context.Context, id string) error {
 
 	logger := slog.Default()
@@ -492,6 +512,7 @@ func (g *SQLGeocoder) RemoveRecord(ctx context.Context, id string) error {
 
 // Query has been moved in geocoder_sql_query.go
 
+// Flush writes any buffered records to the database in a single batch transaction.
 func (g *SQLGeocoder) Flush(ctx context.Context) error {
 
 	g.mu.Lock()
@@ -511,6 +532,7 @@ func (g *SQLGeocoder) Flush(ctx context.Context) error {
 	return nil
 }
 
+// Close closes any associated VFS and the underlying database connection.
 func (g *SQLGeocoder) Close() error {
 
 	if g.vfs != nil {

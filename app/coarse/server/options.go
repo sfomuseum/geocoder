@@ -9,17 +9,27 @@ import (
 	"github.com/sfomuseum/go-flags/flagset"
 )
 
+// Options holds the resolved configuration for running the coarse geocoder HTTP server.
 type Options struct {
-	Geocoder             coarse.Geocoder
-	ServerURI            string
-	Prefix               string
-	QueryTimeout         int
+	// Geocoder is the geocoder backend used to answer API requests.
+	Geocoder coarse.Geocoder
+	// ServerURI is the aaronland/go-http/v5/server URI to listen on.
+	ServerURI string
+	// Prefix is an optional URL path prefix mounted ahead of all server routes.
+	Prefix string
+	// QueryTimeout is the maximum query duration in seconds.
+	QueryTimeout int
+	// AllowQueryEmbeddings enables vector embedding queries on /api/query/.
 	AllowQueryEmbeddings bool
-	PaginationPerPage    int64
-	Demo                 bool
-	Verbose              bool
+	// PaginationPerPage is the maximum number of results returned per API request.
+	PaginationPerPage int64
+	// Demo serves the embedded web demo at the server root URL when true.
+	Demo bool
+	// Verbose enables debug-level logging.
+	Verbose bool
 }
 
+// OptionsFromFlagSet parses flags and GEOCODER_* environment variables into Options.
 func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error) {
 
 	flagset.Parse(fs)

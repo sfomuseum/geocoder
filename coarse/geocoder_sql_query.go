@@ -16,6 +16,7 @@ import (
 	"github.com/sfomuseum/geocoder/placeholder"
 )
 
+// Query executes a full-text or vector similarity query against the SQLite database and returns hydrated GeoJSON features.
 func (g *SQLGeocoder) Query(ctx context.Context, req *QueryRequest, pg_opts pagination.Options) ([]*geojson.Feature, pagination.Results, error) {
 
 	logger := slog.Default()

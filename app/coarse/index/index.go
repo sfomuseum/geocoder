@@ -15,12 +15,14 @@ import (
 	"github.com/whosonfirst/go-whosonfirst/v5/uri"
 )
 
+// Run parses the default flag set and runs the indexing command.
 func Run(ctx context.Context) error {
 
 	fs := DefaultFlagSet()
 	return RunWithFlagSet(ctx, fs)
 }
 
+// RunWithFlagSet derives options from fs and runs the indexing command.
 func RunWithFlagSet(ctx context.Context, fs *flag.FlagSet) error {
 
 	opts, err := OptionsFromFlagSet(ctx, fs)
@@ -32,6 +34,7 @@ func RunWithFlagSet(ctx context.Context, fs *flag.FlagSet) error {
 	return RunWithOptions(ctx, opts)
 }
 
+// RunWithOptions iterates the configured data sources and indexes matching records into opts.Geocoder.
 func RunWithOptions(ctx context.Context, opts *Options) error {
 
 	if opts.Verbose {

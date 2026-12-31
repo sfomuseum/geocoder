@@ -22,11 +22,13 @@ import (
 	"github.com/sfomuseum/go-embeddings"
 )
 
+// Run parses the default flag set and runs the query command.
 func Run(ctx context.Context) error {
 	fs := DefaultFlagSet()
 	return RunWithFlagSet(ctx, fs)
 }
 
+// RunWithFlagSet derives options from fs and runs the query command.
 func RunWithFlagSet(ctx context.Context, fs *flag.FlagSet) error {
 
 	opts, err := OptionsFromFlagSet(ctx, fs)
@@ -38,6 +40,7 @@ func RunWithFlagSet(ctx context.Context, fs *flag.FlagSet) error {
 	return RunWithOptions(ctx, opts)
 }
 
+// RunWithOptions executes a geocoding query and writes results in the configured output format.
 func RunWithOptions(ctx context.Context, opts *Options) error {
 
 	if opts.Verbose {

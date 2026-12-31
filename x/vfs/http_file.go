@@ -12,7 +12,9 @@ import (
 
 // HTTPFile implements fs.File, io.ReaderAt, and io.Seeker to satisfy modernc.org/sqlite
 type HTTPFile struct {
-	URL      string
+	// URL is the remote HTTP URL of the backing file.
+	URL string
+	// Client is the HTTP client used for range requests.
 	Client   *http.Client
 	fileSize int64
 	fileName string
@@ -120,35 +122,43 @@ func (f *HTTPFile) ReadAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
+// Stat returns the HTTPFile itself as an fs.FileInfo.
 func (f *HTTPFile) Stat() (fs.FileInfo, error) {
 	return f, nil
 }
 
+// Close is a no-op because each read uses a self-contained HTTP request.
 func (f *HTTPFile) Close() error {
 	return nil
 }
 
+// Name returns the base name of the remote file.
 func (f *HTTPFile) Name() string {
 	return f.fileName
 }
 
+// Size returns the Content-Length of the remote file in bytes.
 func (f *HTTPFile) Size() int64 {
 	return f.fileSize
 }
 
+// Mode returns read-only file permissions (0444).
 func (f *HTTPFile) Mode() fs.FileMode {
 	// Enforce Read-Only permissions flag
 	return 0444
 }
 
+// ModTime returns the current time.
 func (f *HTTPFile) ModTime() time.Time {
 	return time.Now()
 }
 
+// IsDir always returns false for HTTPFile.
 func (f *HTTPFile) IsDir() bool {
 	return false
 }
 
+// Sys always returns nil for HTTPFile.
 func (f *HTTPFile) Sys() any {
 	return nil
 }

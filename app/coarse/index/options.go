@@ -16,25 +16,43 @@ import (
 	"github.com/whosonfirst/go-whosonfirst/v5/iterate"
 )
 
+// Options holds the resolved configuration for running the coarse geocoder indexer.
 type Options struct {
-	Geocoder          coarse.Geocoder
-	Iterator          iterate.Iterator
-	IteratorSources   []string
-	VectorCache       *ristretto.Cache[string, *coarse.VectorEmbeddings]
-	Fresh             bool
-	Prune             bool
-	Offset            int64
-	IndexJuggling     bool
+	// Geocoder is the destination geocoder backend to write indexed records into.
+	Geocoder coarse.Geocoder
+	// Iterator reads records from the configured input sources.
+	Iterator iterate.Iterator
+	// IteratorSources lists the input URIs or paths passed to Iterator.
+	IteratorSources []string
+	// VectorCache optionally caches generated vector embeddings by text and model key.
+	VectorCache *ristretto.Cache[string, *coarse.VectorEmbeddings]
+	// Fresh disables checks for existing or unchanged records before indexing.
+	Fresh bool
+	// Prune removes existing records before re-adding updated versions.
+	Prune bool
+	// Offset skips records before this 1-based document offset.
+	Offset int64
+	// IndexJuggling enables pre-index and post-index schema optimizations.
+	IndexJuggling bool
+	// ExcludeDeprecated skips records marked as deprecated.
 	ExcludeDeprecated bool
+	// ExcludeSuperseded skips records marked as superseded.
 	ExcludeSuperseded bool
-	ExcludeFunky      bool
+	// ExcludeFunky skips records flagged as funky.
+	ExcludeFunky bool
+	// ExcludeNullIsland skips records whose centroid is at latitude 0, longitude 0.
 	ExcludeNullIsland bool
-	Embedder          embeddings.Embedder[float32]
-	EmbeddingsIndex   bool
-	EmbeddingsModel   string
-	Verbose           bool
+	// Embedder generates vector embeddings when EmbeddingsIndex is true.
+	Embedder embeddings.Embedder[float32]
+	// EmbeddingsIndex enables generating and storing vector embeddings for place names.
+	EmbeddingsIndex bool
+	// EmbeddingsModel specifies the model identifier used for generating embeddings.
+	EmbeddingsModel string
+	// Verbose enables debug-level logging.
+	Verbose bool
 }
 
+// OptionsFromFlagSet parses flags and GEOCODER_* environment variables into Options.
 func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error) {
 
 	flagset.Parse(fs)
