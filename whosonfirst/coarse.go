@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -16,8 +15,8 @@ import (
 	"github.com/sfomuseum/geocoder/placeholder"
 	"github.com/sfomuseum/go-embeddings"
 	"github.com/tidwall/gjson"
-	"github.com/whosonfirst/go-whosonfirst/v4/feature/geometry"
-	"github.com/whosonfirst/go-whosonfirst/v4/feature/properties"
+	"github.com/whosonfirst/go-whosonfirst/v5/feature/geometry"
+	"github.com/whosonfirst/go-whosonfirst/v5/feature/properties"
 )
 
 // NewCoarseGeocoderRecordOptions holds optional arguments that
@@ -138,8 +137,9 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 
 	tokens := make(map[string]map[string][]string)
 	vectors := make([]*coarse.VectorEmbeddings, 0)
+	all_names := properties.Names(opts.Body)
 
-	for lang_str, names := range properties.Names(opts.Body) {
+	for lang_str, names := range all_names {
 
 		lang, tag, err := ParseLangTag(lang_str)
 
@@ -149,16 +149,21 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 		}
 
 		lang_tokens := make([]string, 0)
+		seen_tokens := make(map[string]struct{})
 
 		for _, n := range names {
 
 			// To do: Look up ancestors based on language...
 
 			for _, t := range placeholder.Tokenize(n) {
+				_, seen := seen_tokens[t]
 
-				if !slices.Contains(lang_tokens, t) {
-					lang_tokens = append(lang_tokens, t)
+				if seen {
+					continue
 				}
+
+				seen_tokens[t] = struct{}{}
+				lang_tokens = append(lang_tokens, t)
 			}
 
 		}
@@ -193,7 +198,7 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 
 		t1 := time.Now()
 
-		for lang_str, names := range properties.Names(opts.Body) {
+		for lang_str, names := range all_names {
 
 			<-throttle
 
@@ -212,34 +217,32 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 
 				// logger.Info("Process name vectors", "lang", lang, "tag", tag)
 
-				names_map := new(sync.Map)
+				seen_names := make(map[string]struct{})
+				names_uniq := make([]string, 0, len(names))
 
 				for _, n := range names {
-
-					_, seen := names_map.LoadOrStore(n, true)
+					_, seen := seen_names[n]
 
 					if seen {
 						continue
 					}
+
+					seen_names[n] = struct{}{}
+					names_uniq = append(names_uniq, n)
 				}
-
-				names_uniq := make([]string, 0)
-
-				names_map.Range(func(k, v any) bool {
-					names_uniq = append(names_uniq, k.(string))
-					return true
-				})
 
 				if len(names_uniq) == 0 {
 					return
 				}
+
+				sort.Strings(names_uniq)
 
 				str_names := strings.Join(names_uniq, " ")
 
 				for _, m := range opts.EmbedderModels {
 
 					emb_id := fmt.Sprintf("%d-%s-%s", id, lang, tag)
-					emb_key := fmt.Sprintf("%s#%s", m, strings.Replace(str_names, " ", "-", -1))
+					emb_key := m + "\x00" + strings.Join(names_uniq, "\x00")
 
 					var v_emb *coarse.VectorEmbeddings
 
@@ -297,6 +300,34 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 		}
 
 		wg.Wait()
+
+		sort.Slice(vectors, func(i, j int) bool {
+			if vectors[i].Model != vectors[j].Model {
+				return vectors[i].Model < vectors[j].Model
+			}
+
+			var lang_i string
+			var tag_i string
+			var lang_j string
+			var tag_j string
+
+			if len(vectors[i].Embeddings) > 0 {
+				lang_i = vectors[i].Embeddings[0].Language
+				tag_i = vectors[i].Embeddings[0].Tag
+			}
+
+			if len(vectors[j].Embeddings) > 0 {
+				lang_j = vectors[j].Embeddings[0].Language
+				tag_j = vectors[j].Embeddings[0].Tag
+			}
+
+			if lang_i != lang_j {
+				return lang_i < lang_j
+			}
+
+			return tag_i < tag_j
+		})
+
 		logger.Debug("Processed names", "vectors", len(vectors), "time", time.Since(t1))
 	}
 

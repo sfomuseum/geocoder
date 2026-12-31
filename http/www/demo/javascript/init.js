@@ -471,19 +471,19 @@ window.addEventListener("load", function load(event){
 	const pt = adv_placetype_el.value;
 
 	if (pt != ""){
-	    form_data.set("placetype", pt.split(","));
+	    pt.split(",").forEach((v) => form_data.append("placetype", v.trim()));
 	}
 	
 	const co = adv_country_el.value;
 
 	if (co != ""){
-	    form_data.set("country", co.split(","));
+	    co.split(",").forEach((v) => form_data.append("country", v.trim()));
 	}
 	
 	const bt = adv_belongsto_el.value;
 
 	if (bt != ""){
-	    form_data.set("belongsto", bt.split(","));
+	    bt.split(",").forEach((v) => form_data.append("belongs-to", v.trim()));
 	}
 
 	const source = adv_source_el.value;

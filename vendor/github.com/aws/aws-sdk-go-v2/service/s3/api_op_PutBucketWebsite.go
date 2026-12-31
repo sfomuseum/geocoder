@@ -7,10 +7,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	internalChecksum "github.com/aws/aws-sdk-go-v2/service/internal/checksum"
 	s3cust "github.com/aws/aws-sdk-go-v2/service/s3/internal/customizations"
+	"github.com/aws/aws-sdk-go-v2/service/s3/schemas"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	smithy "github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/aws/smithy-go/ptr"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // This operation is not supported for directory buckets.
@@ -146,6 +147,28 @@ type PutBucketWebsiteInput struct {
 	noSmithyDocumentSerde
 }
 
+func (v *PutBucketWebsiteInput) Serialize(s smithy.ShapeSerializer) {
+	s.WriteStruct(schemas.PutBucketWebsiteRequest)
+	v.SerializeMembers(s)
+	s.CloseStruct()
+}
+
+func (v *PutBucketWebsiteInput) SerializeMembers(s smithy.ShapeSerializer) {
+	if v.ChecksumAlgorithm != "" {
+		s.WriteString(schemas.PutBucketWebsiteRequest_ChecksumAlgorithm, string(v.ChecksumAlgorithm))
+	}
+	if v.ContentMD5 != nil {
+		s.WriteString(schemas.PutBucketWebsiteRequest_ContentMD5, *v.ContentMD5)
+	}
+	if v.ExpectedBucketOwner != nil {
+		s.WriteString(schemas.PutBucketWebsiteRequest_ExpectedBucketOwner, *v.ExpectedBucketOwner)
+	}
+	if v.WebsiteConfiguration != nil {
+		s.WriteStruct(schemas.PutBucketWebsiteRequest_WebsiteConfiguration)
+		v.WebsiteConfiguration.SerializeMembers(s)
+		s.CloseStruct()
+	}
+}
 func (in *PutBucketWebsiteInput) bindEndpointParams(p *EndpointParameters) {
 
 	p.Bucket = in.Bucket
@@ -159,22 +182,29 @@ type PutBucketWebsiteOutput struct {
 	noSmithyDocumentSerde
 }
 
+func (v *PutBucketWebsiteOutput) Serialize(s smithy.ShapeSerializer) {
+	s.WriteStruct(nil)
+	v.SerializeMembers(s)
+	s.CloseStruct()
+}
+
+func (v *PutBucketWebsiteOutput) SerializeMembers(s smithy.ShapeSerializer) {
+}
+func (v *PutBucketWebsiteOutput) Deserialize(d smithy.ShapeDeserializer) error {
+	return smithy.ReadStruct(d, nil, func(s *smithy.Schema) error {
+		switch s {
+		}
+		return nil
+	})
+}
 func (c *Client) addOperationPutBucketWebsiteMiddlewares(stack *middleware.Stack, options Options) (err error) {
-	err = stack.Serialize.Add(&awsRestxml_serializeOpPutBucketWebsite{}, middleware.After)
-	if err != nil {
+	if err := stack.Serialize.Add(&serializeRequestMiddleware{options: &options, operationSchema: smithy.NewOperationSchema(schemas.PutBucketWebsite, schemas.PutBucketWebsiteRequest, nil)}, middleware.After); err != nil {
 		return err
 	}
-	err = stack.Deserialize.Add(&awsRestxml_deserializeOpPutBucketWebsite{}, middleware.After)
-	if err != nil {
+	if err := stack.Deserialize.Add(&deserializeResponseMiddleware{options: &options, operationSchema: smithy.NewOperationSchema(schemas.PutBucketWebsite, schemas.PutBucketWebsiteRequest, nil), output: &PutBucketWebsiteOutput{}}, middleware.After); err != nil {
 		return err
 	}
 
-	if err = addlegacyEndpointContextSetter(stack, options); err != nil {
-		return err
-	}
-	if err = addComputeContentLength(stack); err != nil {
-		return err
-	}
 	if err = addResolveEndpointMiddleware(stack, options); err != nil {
 		return err
 	}
@@ -182,12 +212,6 @@ func (c *Client) addOperationPutBucketWebsiteMiddlewares(stack *middleware.Stack
 		return err
 	}
 	if err = addRecordResponseTiming(stack, options); err != nil {
-		return err
-	}
-	if err = smithyhttp.AddErrorCloseResponseBodyMiddleware(stack); err != nil {
-		return err
-	}
-	if err = smithyhttp.AddCloseResponseBodyMiddleware(stack); err != nil {
 		return err
 	}
 	if err = addPutBucketContextMiddleware(stack); err != nil {
@@ -203,9 +227,6 @@ func (c *Client) addOperationPutBucketWebsiteMiddlewares(stack *middleware.Stack
 		return err
 	}
 	if err = addOpPutBucketWebsiteValidationMiddleware(stack); err != nil {
-		return err
-	}
-	if err = stack.Initialize.Add(newServiceMetadataMiddleware(options.Region, "PutBucketWebsite"), middleware.Before); err != nil {
 		return err
 	}
 	if err = addMetadataRetrieverMiddleware(stack); err != nil {
@@ -227,6 +248,9 @@ func (c *Client) addOperationPutBucketWebsiteMiddlewares(stack *middleware.Stack
 		return err
 	}
 	if err = s3cust.HandleResponseErrorWith200Status(stack); err != nil {
+		return err
+	}
+	if err = s3cust.HandleErrorResponseWithoutCode(stack); err != nil {
 		return err
 	}
 	if err = addRequestResponseLogging(stack, options); err != nil {

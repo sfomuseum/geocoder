@@ -29,7 +29,9 @@ sfomuseum.geocoder = (function(){
 		
 		fetch(uri, args).then((rsp) => {
 
-		    // Check status code here...
+		    if (! rsp.ok){
+			throw new Error(`HTTP error ${rsp.status}`);
+		    }
 			
 		    resolve(rsp.json());
 		}).catch((err) => {

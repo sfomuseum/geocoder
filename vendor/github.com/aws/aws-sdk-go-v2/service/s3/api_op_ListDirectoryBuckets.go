@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	s3cust "github.com/aws/aws-sdk-go-v2/service/s3/internal/customizations"
+	"github.com/aws/aws-sdk-go-v2/service/s3/schemas"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	smithy "github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/aws/smithy-go/ptr"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // Returns a list of all Amazon S3 directory buckets owned by the authenticated
@@ -75,6 +76,20 @@ type ListDirectoryBucketsInput struct {
 	noSmithyDocumentSerde
 }
 
+func (v *ListDirectoryBucketsInput) Serialize(s smithy.ShapeSerializer) {
+	s.WriteStruct(schemas.ListDirectoryBucketsRequest)
+	v.SerializeMembers(s)
+	s.CloseStruct()
+}
+
+func (v *ListDirectoryBucketsInput) SerializeMembers(s smithy.ShapeSerializer) {
+	if v.ContinuationToken != nil {
+		s.WriteString(schemas.ListDirectoryBucketsRequest_ContinuationToken, *v.ContinuationToken)
+	}
+	if v.MaxDirectoryBuckets != nil {
+		s.WriteInt32(schemas.ListDirectoryBucketsRequest_MaxDirectoryBuckets, *v.MaxDirectoryBuckets)
+	}
+}
 func (in *ListDirectoryBucketsInput) bindEndpointParams(p *EndpointParameters) {
 
 	p.UseS3ExpressControlEndpoint = ptr.Bool(true)
@@ -95,22 +110,40 @@ type ListDirectoryBucketsOutput struct {
 	noSmithyDocumentSerde
 }
 
+func (v *ListDirectoryBucketsOutput) Serialize(s smithy.ShapeSerializer) {
+	s.WriteStruct(schemas.ListDirectoryBucketsOutput)
+	v.SerializeMembers(s)
+	s.CloseStruct()
+}
+
+func (v *ListDirectoryBucketsOutput) SerializeMembers(s smithy.ShapeSerializer) {
+	if v.Buckets != nil {
+		serializeBuckets(s, schemas.ListDirectoryBucketsOutput_Buckets, v.Buckets)
+	}
+	if v.ContinuationToken != nil {
+		s.WriteString(schemas.ListDirectoryBucketsOutput_ContinuationToken, *v.ContinuationToken)
+	}
+}
+func (v *ListDirectoryBucketsOutput) Deserialize(d smithy.ShapeDeserializer) error {
+	return smithy.ReadStruct(d, schemas.ListDirectoryBucketsOutput, func(s *smithy.Schema) error {
+		switch s {
+		case schemas.ListDirectoryBucketsOutput_Buckets:
+			return deserializeBuckets(d, schemas.ListDirectoryBucketsOutput_Buckets, &v.Buckets)
+		case schemas.ListDirectoryBucketsOutput_ContinuationToken:
+			v.ContinuationToken = new(string)
+			return d.ReadString(schemas.ListDirectoryBucketsOutput_ContinuationToken, v.ContinuationToken)
+		}
+		return nil
+	})
+}
 func (c *Client) addOperationListDirectoryBucketsMiddlewares(stack *middleware.Stack, options Options) (err error) {
-	err = stack.Serialize.Add(&awsRestxml_serializeOpListDirectoryBuckets{}, middleware.After)
-	if err != nil {
+	if err := stack.Serialize.Add(&serializeRequestMiddleware{options: &options, operationSchema: smithy.NewOperationSchema(schemas.ListDirectoryBuckets, schemas.ListDirectoryBucketsRequest, schemas.ListDirectoryBucketsOutput)}, middleware.After); err != nil {
 		return err
 	}
-	err = stack.Deserialize.Add(&awsRestxml_deserializeOpListDirectoryBuckets{}, middleware.After)
-	if err != nil {
+	if err := stack.Deserialize.Add(&deserializeResponseMiddleware{options: &options, operationSchema: smithy.NewOperationSchema(schemas.ListDirectoryBuckets, schemas.ListDirectoryBucketsRequest, schemas.ListDirectoryBucketsOutput), output: &ListDirectoryBucketsOutput{}}, middleware.After); err != nil {
 		return err
 	}
 
-	if err = addlegacyEndpointContextSetter(stack, options); err != nil {
-		return err
-	}
-	if err = addComputeContentLength(stack); err != nil {
-		return err
-	}
 	if err = addResolveEndpointMiddleware(stack, options); err != nil {
 		return err
 	}
@@ -120,12 +153,6 @@ func (c *Client) addOperationListDirectoryBucketsMiddlewares(stack *middleware.S
 	if err = addRecordResponseTiming(stack, options); err != nil {
 		return err
 	}
-	if err = smithyhttp.AddErrorCloseResponseBodyMiddleware(stack); err != nil {
-		return err
-	}
-	if err = smithyhttp.AddCloseResponseBodyMiddleware(stack); err != nil {
-		return err
-	}
 	if err = addPutBucketContextMiddleware(stack); err != nil {
 		return err
 	}
@@ -133,9 +160,6 @@ func (c *Client) addOperationListDirectoryBucketsMiddlewares(stack *middleware.S
 		return err
 	}
 	if err = addCredentialSource(stack, options); err != nil {
-		return err
-	}
-	if err = stack.Initialize.Add(newServiceMetadataMiddleware(options.Region, "ListDirectoryBuckets"), middleware.Before); err != nil {
 		return err
 	}
 	if err = addMetadataRetrieverMiddleware(stack); err != nil {
@@ -151,6 +175,12 @@ func (c *Client) addOperationListDirectoryBucketsMiddlewares(stack *middleware.S
 		return err
 	}
 	if err = disableAcceptEncodingGzip(stack); err != nil {
+		return err
+	}
+	if err = s3cust.HandleResponseErrorWith200Status(stack); err != nil {
+		return err
+	}
+	if err = s3cust.HandleErrorResponseWithoutCode(stack); err != nil {
 		return err
 	}
 	if err = addRequestResponseLogging(stack, options); err != nil {

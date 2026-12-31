@@ -9,18 +9,26 @@ import (
 	"slices"
 )
 
+// SQLiteMatroyshkaDimensions is the sliced vector dimension count used for Matryoshka compression.
 const SQLiteMatroyshkaDimensions int = 512
 
+// SQLiteVecDefaultCompression stores full-precision float32 vectors.
 const SQLiteVecDefaultCompression string = "none"
+
+// SQLiteVecQuantizeCompression stores binary-quantized vectors.
 const SQLiteVecQuantizeCompression string = "quantize"
+
+// SQLiteVecMatroyshkaCompression stores normalized Matryoshka-sliced vectors.
 const SQLiteVecMatroyshkaCompression string = "matroyshka"
 
+// SQLiteVecCompressions lists all supported sqlite-vec compression mode names.
 var SQLiteVecCompressions = []string{
 	SQLiteVecDefaultCompression,
 	SQLiteVecQuantizeCompression,
 	SQLiteVecMatroyshkaCompression,
 }
 
+// IsValidSQLiteCompression reports whether c is a supported sqlite-vec compression mode.
 func IsValidSQLiteCompression(c string) bool {
 	return slices.Contains(SQLiteVecCompressions, c)
 }
@@ -45,6 +53,7 @@ func SerializeFloat32(vector []float32) ([]byte, error) {
 // Compliment method to SerializeFloat32
 // https://github.com/asg017/sqlite-vec-go-bindings/blob/main/cgo/lib.go#L33
 
+// DeserializeFloat32 decodes a little-endian float32 vector BLOB returned by sqlite-vec.
 func DeserializeFloat32(b []byte) ([]float32, error) {
 
 	if len(b)%4 != 0 {
@@ -63,6 +72,7 @@ func DeserializeFloat32(b []byte) ([]float32, error) {
 	return vec, nil
 }
 
+// DeserializeQuantizedBinary unpacks a binary-quantized vector BLOB into -1.0 / 1.0 float32 values.
 func DeserializeQuantizedBinary(data []byte) []float32 {
 
 	// https://alexgarcia.xyz/sqlite-vec/guides/binary-quant.html

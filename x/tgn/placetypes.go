@@ -26,10 +26,12 @@ var loadPlacetypesMap = sync.OnceValues(func() (map[string]string, error) {
 	return pt_map, nil
 })
 
+// TgnToWhosOnFirstPlacetypeMap returns the mapping of Getty TGN placetype identifiers to Who's On First placetypes.
 func TgnToWhosOnFirstPlacetypeMap() (map[string]string, error) {
 	return loadPlacetypesMap()
 }
 
+// TgnToWhosOnFirstPlacetype returns the Who's On First placetype for tgn_pt, or "custom" if unmapped.
 func TgnToWhosOnFirstPlacetype(tgn_pt string) string {
 
 	pt_map, err := loadPlacetypesMap()

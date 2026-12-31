@@ -111,14 +111,43 @@ func (r *Record) DateRanges() (*edtf.Timestamp, *edtf.Timestamp, *edtf.Timestamp
 	// but those are designed specfically to ensure a range which is not necessarily
 	// what we want here.
 
-	start_outer, _ := r.DateStartOuter()
-	start_inner, _ := r.DateStartInner()
-	end_inner, _ := r.DateEndInner()
-	end_outer, _ := r.DateEndOuter()
+	var start_outer *edtf.Timestamp
+	var start_inner *edtf.Timestamp
+	var end_inner *edtf.Timestamp
+	var end_outer *edtf.Timestamp
+
+	if r.Inception != "" {
+		start_date, err := parser.ParseString(r.Inception)
+
+		if err == nil && start_date.Start != nil {
+			if start_date.Start.Lower != nil {
+				start_outer = start_date.Start.Lower.Timestamp
+			}
+
+			if start_date.Start.Upper != nil {
+				start_inner = start_date.Start.Upper.Timestamp
+			}
+		}
+	}
+
+	if r.Cessation != "" {
+		end_date, err := parser.ParseString(r.Cessation)
+
+		if err == nil && end_date.End != nil {
+			if end_date.End.Lower != nil {
+				end_inner = end_date.End.Lower.Timestamp
+			}
+
+			if end_date.End.Upper != nil {
+				end_outer = end_date.End.Upper.Timestamp
+			}
+		}
+	}
 
 	return start_outer, start_inner, end_inner, end_outer
 }
 
+// DateStartOuter returns the earliest (outer lower) EDTF timestamp parsed from Inception.
 func (r *Record) DateStartOuter() (*edtf.Timestamp, error) {
 
 	d, err := parser.ParseString(r.Inception)
@@ -142,6 +171,7 @@ func (r *Record) DateStartOuter() (*edtf.Timestamp, error) {
 	return d.Start.Lower.Timestamp, nil
 }
 
+// DateStartInner returns the latest (inner upper) EDTF timestamp parsed from Inception.
 func (r *Record) DateStartInner() (*edtf.Timestamp, error) {
 
 	d, err := parser.ParseString(r.Inception)
@@ -165,6 +195,7 @@ func (r *Record) DateStartInner() (*edtf.Timestamp, error) {
 	return d.Start.Upper.Timestamp, nil
 }
 
+// DateEndInner returns the earliest (inner lower) EDTF timestamp parsed from Cessation.
 func (r *Record) DateEndInner() (*edtf.Timestamp, error) {
 
 	d, err := parser.ParseString(r.Cessation)
@@ -188,6 +219,7 @@ func (r *Record) DateEndInner() (*edtf.Timestamp, error) {
 	return d.End.Lower.Timestamp, nil
 }
 
+// DateEndOuter returns the latest (outer upper) EDTF timestamp parsed from Cessation.
 func (r *Record) DateEndOuter() (*edtf.Timestamp, error) {
 
 	d, err := parser.ParseString(r.Cessation)

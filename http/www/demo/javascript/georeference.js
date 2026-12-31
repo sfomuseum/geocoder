@@ -36,8 +36,8 @@ window.addEventListener("load", function load(event){
 		
 		table_el.appendChild(row);
 		
-		if (results.children.length == 0) {
-		    results.appendChild(table_el);
+		if (results_el.children.length == 0) {
+		    results_el.appendChild(table_el);
 		}
 		
 		resolve();

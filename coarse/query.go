@@ -3,7 +3,7 @@ package coarse
 import (
 	"github.com/paulmach/orb"
 	"github.com/sfomuseum/go-edtf/unix"
-	"github.com/whosonfirst/go-whosonfirst/v4/flags"
+	"github.com/whosonfirst/go-whosonfirst/v5/flags"
 )
 
 // QueryRequest represents the set of parameters that can be supplied
@@ -36,4 +36,6 @@ type QueryRequest struct {
 	DateEnds *unix.DateRange `json:"date_ends,omitempty"`
 	// Optional source (identifier prefix) to filter results by.
 	Source string `json:"source,omitempty"`
+	// OmitTotalCount skips the COUNT(*) OVER() window calculation when callers do not need total match counts.
+	OmitTotalCount bool `json:"omit_total_count,omitempty"`
 }

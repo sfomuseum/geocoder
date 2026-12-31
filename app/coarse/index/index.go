@@ -8,20 +8,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "github.com/whosonfirst/go-whosonfirst/v4/iterate/git"
-	_ "github.com/whosonfirst/go-whosonfirst/v4/iterate/parquet"
+	_ "github.com/whosonfirst/go-whosonfirst/v5/iterate/git"
 
 	"github.com/sfomuseum/geocoder/whosonfirst"
-	"github.com/whosonfirst/go-whosonfirst/v4/feature/alt"
-	"github.com/whosonfirst/go-whosonfirst/v4/uri"
+	"github.com/whosonfirst/go-whosonfirst/v5/feature/alt"
+	"github.com/whosonfirst/go-whosonfirst/v5/uri"
 )
 
+// Run parses the default flag set and runs the indexing command.
 func Run(ctx context.Context) error {
 
 	fs := DefaultFlagSet()
 	return RunWithFlagSet(ctx, fs)
 }
 
+// RunWithFlagSet derives options from fs and runs the indexing command.
 func RunWithFlagSet(ctx context.Context, fs *flag.FlagSet) error {
 
 	opts, err := OptionsFromFlagSet(ctx, fs)
@@ -33,6 +34,7 @@ func RunWithFlagSet(ctx context.Context, fs *flag.FlagSet) error {
 	return RunWithOptions(ctx, opts)
 }
 
+// RunWithOptions iterates the configured data sources and indexes matching records into opts.Geocoder.
 func RunWithOptions(ctx context.Context, opts *Options) error {
 
 	if opts.Verbose {
@@ -51,6 +53,24 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 	if opts.VectorCache != nil {
 		defer opts.VectorCache.Close()
 	}
+
+	iter_closed := false
+	close_iter := func() error {
+		if iter_closed || opts.Iterator == nil {
+			return nil
+		}
+
+		iter_closed = true
+		return opts.Iterator.Close()
+	}
+
+	defer func() {
+		err := close_iter()
+
+		if err != nil {
+			logger.Error("Failed to close iterator", "error", err)
+		}
+	}()
 
 	t1 := time.Now()
 
@@ -79,6 +99,9 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 	avg_tti := func() float64 {
 		current_tti := atomic.LoadInt64(&tti)
 		current_count := atomic.LoadInt64(&count)
+		if current_count == 0 {
+			return 0
+		}
 		return float64(current_tti) / float64(current_count)
 	}
 
@@ -144,7 +167,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 			return fmt.Errorf("Failed to create new record, %w", err)
 		}
 
-		if opts.ExcludeNullIsland {
+		if opts.ExcludeNullIsland && rec.Centroid != nil {
 
 			if rec.Centroid.Lon() == 0 && rec.Centroid.Lat() == 0 {
 				continue
@@ -153,7 +176,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 
 		t1 := time.Now()
 
-		if fresh {
+		if !opts.Fresh {
 
 			exists, has_changed, err := opts.Geocoder.HasRecordHashChanged(ctx, rec)
 
@@ -167,7 +190,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 				continue
 			}
 
-			if exists && prune {
+			if exists && opts.Prune {
 
 				err := opts.Geocoder.RemoveRecord(ctx, rec.Id)
 
@@ -183,7 +206,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 			return fmt.Errorf("Failed to index records, %w", err)
 		}
 
-		go atomic.AddInt64(&tti, time.Since(t1).Milliseconds())
+		atomic.AddInt64(&tti, time.Since(t1).Milliseconds())
 	}
 
 	err := opts.Geocoder.Flush(ctx)
@@ -194,7 +217,7 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 
 	logger.Info("Indexing complete", "seen", opts.Iterator.Seen(), "time", time.Since(t1), "average (ms)", avg_tti())
 
-	err = opts.Iterator.Close()
+	err = close_iter()
 
 	if err != nil {
 		logger.Error("Failed to close iterator", "error", err)

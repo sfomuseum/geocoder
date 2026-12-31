@@ -20,6 +20,7 @@ var per_page int64
 var with_demo bool
 var verbose bool
 
+// DefaultFlagSet returns a FlagSet configured with the flags for running the geocoder HTTP server.
 func DefaultFlagSet() *flag.FlagSet {
 
 	fs := flagset.NewFlagSet("query")

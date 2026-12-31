@@ -35,6 +35,7 @@ var query_timeout int
 var mode string
 var verbose bool
 
+// DefaultFlagSet returns a FlagSet configured with the flags for querying a geocoder database.
 func DefaultFlagSet() *flag.FlagSet {
 
 	fs := flagset.NewFlagSet("query")

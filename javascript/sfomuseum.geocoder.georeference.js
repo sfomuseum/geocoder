@@ -210,7 +210,7 @@ sfomuseum.geocoder.georeference = (function(){
 		const el = e.target;
 		const q = el.value;
 		
-		if (q.length < 3){
+		if (q.length < 2){
 		    return;
 		}
 		
@@ -271,9 +271,16 @@ sfomuseum.geocoder.georeference = (function(){
 			const el = candidates_e.target;
 			const selected = el.children[el.selectedIndex];
 			
+			const bbox = selected.getAttribute("data-bbox");
+			if (! bbox){
+			    if (popup){
+				popup.removeFrom(map);
+			    }
+			    return false;
+			}
+
 			const lat = selected.getAttribute("data-latitude");
 			const lon = selected.getAttribute("data-longitude");
-			const bbox = selected.getAttribute("data-bbox");				
 			const bounds = bbox.split(",");
 			
 			const leaflet_bounds = [

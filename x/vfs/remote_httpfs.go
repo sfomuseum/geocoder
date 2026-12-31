@@ -11,13 +11,20 @@ import (
 
 // RemoteHTTPFS implements Go's fs.FS interface
 type RemoteHTTPFS struct {
+	// BaseURL is the root HTTP(S) URL against which opened file names are joined.
 	BaseURL string
-	Client  *http.Client
+	// Client is the HTTP client used for HEAD and range GET requests.
+	Client *http.Client
 }
 
+// Open sends a HEAD request for name under BaseURL and returns a read-only HTTPFile.
 func (f *RemoteHTTPFS) Open(name string) (fs.File, error) {
 
 	u, err := url.JoinPath(f.BaseURL, name)
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to construct remote URL: %w", err)
+	}
 
 	req, err := http.NewRequest("HEAD", u, nil)
 
@@ -46,6 +53,10 @@ func (f *RemoteHTTPFS) Open(name string) (fs.File, error) {
 
 	if err != nil {
 		return nil, fmt.Errorf("invalid Content-Length header format: %w", err)
+	}
+
+	if size < 0 {
+		return nil, fmt.Errorf("invalid negative Content-Length: %d", size)
 	}
 
 	if rsp.Header.Get("Accept-Ranges") == "none" {

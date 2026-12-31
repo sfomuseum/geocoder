@@ -2,7 +2,7 @@ package embeddings
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/url"
 	"os"
@@ -14,9 +14,9 @@ import (
 
 func init() {
 	ctx := context.Background()
-	RegisterEmbedder[float32](ctx, "siglip", NewSigLIPCommandLineEmbedder)
-	RegisterEmbedder[float32](ctx, "siglip32", NewSigLIPCommandLineEmbedder)
-	RegisterEmbedder[float64](ctx, "siglip64", NewSigLIPCommandLineEmbedder)
+	MustRegisterEmbedder[float32](ctx, "siglip", NewSigLIPCommandLineEmbedder)
+	MustRegisterEmbedder[float32](ctx, "siglip32", NewSigLIPCommandLineEmbedder)
+	MustRegisterEmbedder[float64](ctx, "siglip64", NewSigLIPCommandLineEmbedder)
 }
 
 type SigLIPCommandLineEmbedder[T Float] struct {
@@ -161,8 +161,7 @@ func (e *SigLIPCommandLineEmbedder[T]) generateEmbeddingsFromCommandLine(ctx con
 
 	var e64 []float64
 
-	dec := json.NewDecoder(r)
-	err = dec.Decode(&e64)
+	err = json.UnmarshalRead(r, &e64)
 
 	if err != nil {
 		return nil, fmt.Errorf("Failed to unmarshal embeddings, %w (%s)", err, tmp.Name())
@@ -186,4 +185,8 @@ func (e *SigLIPCommandLineEmbedder[T]) generateEmbeddingsFromCommandLine(ctx con
 	}
 
 	return rsp, nil
+}
+
+func (e *SigLIPCommandLineEmbedder[T]) Close() error {
+	return nil
 }

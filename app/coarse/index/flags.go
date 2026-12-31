@@ -28,6 +28,7 @@ var embedder_uri string
 
 var verbose bool
 
+// DefaultFlagSet returns a FlagSet configured with the flags for indexing geocoder databases.
 func DefaultFlagSet() *flag.FlagSet {
 
 	fs := flagset.NewFlagSet("index")

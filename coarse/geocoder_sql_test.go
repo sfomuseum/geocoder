@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/aaronland/go-pagination/countable"
+	"github.com/paulmach/orb"
+	"github.com/sfomuseum/geocoder/x/vec"
 	"github.com/sfomuseum/go-edtf/unix"
-	"github.com/whosonfirst/go-whosonfirst/v4/flags/existential"
+	"github.com/whosonfirst/go-whosonfirst/v5/flags/existential"
 )
 
 func testCreateDatabase(ctx context.Context, to_index ...string) (Geocoder, error) {
@@ -239,6 +241,421 @@ func TestSQLGeocoderQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to close database, %v", err)
 	}
+}
+
+func TestSQLGeocoderFiltersAndLifecycle(t *testing.T) {
+
+	ctx := context.Background()
+
+	db, err := testCreateDatabase(ctx, "../fixtures/sf-coarse.json")
+
+	if err != nil {
+		t.Fatalf("Failed to create SQL geocoder, %v", err)
+	}
+	defer db.Close()
+
+	pg_opts, err := countable.NewCountableOptions()
+
+	if err != nil {
+		t.Fatalf("Failed to create pagination options, %v", err)
+	}
+
+	// Country filter (previously failed with double AND)
+	rsp, _, err := db.Query(ctx, &QueryRequest{
+		Query:   "San Francisco",
+		Country: []string{"US"},
+	}, pg_opts)
+	if err != nil {
+		t.Fatalf("Country filter query failed, %v", err)
+	}
+	if len(rsp) != 1 {
+		t.Fatalf("Expected 1 result for country=US, got %d", len(rsp))
+	}
+
+	// Lang/Tag filter (previously referenced non-existent r.lang / r.tag columns)
+	rsp, _, err = db.Query(ctx, &QueryRequest{
+		Query: "San Francisco",
+		Lang:  "eng",
+		Tag:   "preferred",
+	}, pg_opts)
+	if err != nil {
+		t.Fatalf("Lang/Tag filter query failed, %v", err)
+	}
+	if len(rsp) != 1 {
+		t.Fatalf("Expected 1 result for lang=eng tag=preferred, got %d", len(rsp))
+	}
+
+	// Source wildcard escaping (% should not match wof:id=85922583)
+	rsp, _, err = db.Query(ctx, &QueryRequest{
+		Query:  "San Francisco",
+		Source: "%",
+	}, pg_opts)
+	if err != nil {
+		t.Fatalf("Source filter query failed, %v", err)
+	}
+	if len(rsp) != 0 {
+		t.Fatalf("Expected 0 results for source='%%', got %d", len(rsp))
+	}
+
+	// Lifecycle: RecordExists, HasRecordHashChanged, RemoveRecord
+	exists, err := db.RecordExists(ctx, "wof:id=85922583")
+	if err != nil {
+		t.Fatalf("RecordExists failed, %v", err)
+	}
+	if !exists {
+		t.Fatalf("Expected record wof:id=85922583 to exist")
+	}
+
+	body, err := os.ReadFile("../fixtures/sf-coarse.json")
+	if err != nil {
+		t.Fatalf("Failed to read fixture, %v", err)
+	}
+	var rec *Record
+	if err := json.Unmarshal(body, &rec); err != nil {
+		t.Fatalf("Failed to unmarshal fixture, %v", err)
+	}
+	exists, changed, err := db.HasRecordHashChanged(ctx, rec)
+	if err != nil {
+		t.Fatalf("HasRecordHashChanged failed, %v", err)
+	}
+	if !exists || changed {
+		t.Fatalf("Expected exists=true, changed=false; got exists=%v, changed=%v", exists, changed)
+	}
+
+	if err := db.RemoveRecord(ctx, "wof:id=85922583"); err != nil {
+		t.Fatalf("RemoveRecord failed, %v", err)
+	}
+
+	exists, err = db.RecordExists(ctx, "wof:id=85922583")
+	if err != nil {
+		t.Fatalf("RecordExists after remove failed, %v", err)
+	}
+	if exists {
+		t.Fatalf("Expected record wof:id=85922583 to be removed")
+	}
+}
+
+func TestSQLGeocoderVectorEmbeddings(t *testing.T) {
+
+	ctx := context.Background()
+
+	db, err := NewSQLGeocoder(ctx, "sql://sqlite?dsn=:memory:")
+
+	if err != nil {
+		t.Fatalf("Failed to create SQL geocoder, %v", err)
+	}
+
+	defer db.Close()
+
+	err = db.PreIndex(ctx)
+
+	if err != nil {
+		t.Fatalf("PreIndex failed, %v", err)
+	}
+
+	body, err := os.ReadFile("../fixtures/sf-coarse.json")
+
+	if err != nil {
+		t.Fatalf("Failed to read fixture, %v", err)
+	}
+
+	var rec *Record
+	err = json.Unmarshal(body, &rec)
+
+	if err != nil {
+		t.Fatalf("Failed to unmarshal fixture, %v", err)
+	}
+
+	embedding := make([]float32, vec.DEFAULT_EMBEDDINGS_DIMENSIONS)
+	embedding[0] = 1.0
+
+	emb_entry := &Embeddings{
+		Language:   "eng",
+		Tag:        "preferred",
+		Embeddings: embedding,
+	}
+
+	rec.VectorEmbeddings = []*VectorEmbeddings{
+		{
+			Model:      "test-model",
+			Embeddings: []*Embeddings{emb_entry},
+		},
+	}
+
+	err = db.AddRecord(ctx, rec)
+
+	if err != nil {
+		t.Fatalf("AddRecord failed, %v", err)
+	}
+
+	other_body, err := os.ReadFile("../fixtures/nyc-coarse.json")
+
+	if err != nil {
+		t.Fatalf("Failed to read second fixture, %v", err)
+	}
+
+	var other_rec *Record
+	err = json.Unmarshal(other_body, &other_rec)
+
+	if err != nil {
+		t.Fatalf("Failed to unmarshal second fixture, %v", err)
+	}
+
+	other_embedding := make([]float32, vec.DEFAULT_EMBEDDINGS_DIMENSIONS)
+	other_embedding[1] = 1.0
+
+	other_emb_entry := &Embeddings{
+		Language:   "eng",
+		Tag:        "preferred",
+		Embeddings: other_embedding,
+	}
+
+	other_rec.VectorEmbeddings = []*VectorEmbeddings{
+		{
+			Model:      "test-model",
+			Embeddings: []*Embeddings{other_emb_entry},
+		},
+	}
+
+	err = db.AddRecord(ctx, other_rec)
+
+	if err != nil {
+		t.Fatalf("AddRecord (second) failed, %v", err)
+	}
+
+	err = db.PostIndex(ctx)
+
+	if err != nil {
+		t.Fatalf("PostIndex failed, %v", err)
+	}
+
+	pg_opts, err := countable.NewCountableOptions()
+
+	if err != nil {
+		t.Fatalf("Failed to create pagination options, %v", err)
+	}
+
+	query_req := &QueryRequest{
+		QueryEmbeddings: embedding,
+		Lang:            "eng",
+		Tag:             "preferred",
+	}
+
+	rsp, _, err := db.Query(ctx, query_req, pg_opts)
+
+	if err != nil {
+		t.Fatalf("Vector query failed, %v", err)
+	}
+
+	if len(rsp) != 2 {
+		t.Fatalf("Expected 2 vector results, got %d", len(rsp))
+	}
+
+	got_id := rsp[0].Properties.MustString("geocoder:id", "")
+
+	if got_id != "wof:id=85922583" {
+		t.Fatalf("Expected top match 'wof:id=85922583', got '%s'", got_id)
+	}
+
+	first_rank, ok := rsp[0].Properties["geocoder:rank"].(float64)
+
+	if !ok || first_rank != 0.0 {
+		t.Fatalf("Expected exact binary vector match distance 0.0, got %v", rsp[0].Properties["geocoder:rank"])
+	}
+
+	second_rank, ok := rsp[1].Properties["geocoder:rank"].(float64)
+
+	if !ok || second_rank <= first_rank {
+		t.Fatalf("Expected second match distance > %v, got %v", first_rank, rsp[1].Properties["geocoder:rank"])
+	}
+
+	err = db.RemoveRecord(ctx, "wof:id=85922583")
+
+	if err != nil {
+		t.Fatalf("RemoveRecord failed, %v", err)
+	}
+
+	rsp_after, _, err := db.Query(ctx, query_req, pg_opts)
+
+	if err != nil {
+		t.Fatalf("Vector query after remove failed, %v", err)
+	}
+
+	if len(rsp_after) != 1 {
+		t.Fatalf("Expected 1 vector result after remove, got %d", len(rsp_after))
+	}
+
+	remaining_id := rsp_after[0].Properties.MustString("geocoder:id", "")
+
+	if remaining_id != "wof:id=85977539" {
+		t.Fatalf("Expected remaining match 'wof:id=85977539', got '%s'", remaining_id)
+	}
+}
+
+func TestSQLGeocoderBoundsAndMachineTag(t *testing.T) {
+
+	ctx := context.Background()
+
+	db, err := testCreateDatabase(ctx, "../fixtures/sf-coarse.json")
+
+	if err != nil {
+		t.Fatalf("Failed to create SQL geocoder, %v", err)
+	}
+
+	defer db.Close()
+
+	pg_opts, err := countable.NewCountableOptions()
+
+	if err != nil {
+		t.Fatalf("Failed to create pagination options, %v", err)
+	}
+
+	inside_bounds := orb.Bound{
+		Min: orb.Point{-122.5, 37.7},
+		Max: orb.Point{-122.3, 37.85},
+	}
+
+	inside_req := &QueryRequest{
+		Query:  "San Francisco",
+		Bounds: &inside_bounds,
+	}
+
+	inside_rsp, _, err := db.Query(ctx, inside_req, pg_opts)
+
+	if err != nil {
+		t.Fatalf("Inside bounds query failed, %v", err)
+	}
+
+	if len(inside_rsp) != 1 {
+		t.Fatalf("Expected 1 result inside bounds, got %d", len(inside_rsp))
+	}
+
+	outside_bounds := orb.Bound{
+		Min: orb.Point{-74.1, 40.6},
+		Max: orb.Point{-73.8, 40.8},
+	}
+
+	outside_req := &QueryRequest{
+		Query:  "San Francisco",
+		Bounds: &outside_bounds,
+	}
+
+	outside_rsp, _, err := db.Query(ctx, outside_req, pg_opts)
+
+	if err != nil {
+		t.Fatalf("Outside bounds query failed, %v", err)
+	}
+
+	if len(outside_rsp) != 0 {
+		t.Fatalf("Expected 0 results outside bounds, got %d", len(outside_rsp))
+	}
+
+	sql_gc := db.(*SQLGeocoder)
+	sanitized := sql_gc.prepareQuery(`gn:id="123"*OR(4)`)
+
+	if sanitized != `"gn_id__123OR4"` {
+		t.Fatalf("Expected %q, got %q", `"gn_id__123OR4"`, sanitized)
+	}
+
+	apostrophe_q := sql_gc.prepareQuery("O'Brien")
+
+	if apostrophe_q != `"O'Brien"*` {
+		t.Fatalf("Expected %q, got %q", `"O'Brien"*`, apostrophe_q)
+	}
+
+	curly_q := sql_gc.prepareQuery("O’Brien")
+
+	if curly_q != `"O'Brien"*` {
+		t.Fatalf("Expected %q for curly apostrophe, got %q", `"O'Brien"*`, curly_q)
+	}
+
+	marks_q := sql_gc.prepareQuery("مُحَمَّد")
+
+	if marks_q != `"مُحَمَّد"*` {
+		t.Fatalf("Expected combining marks to be preserved, got %q", marks_q)
+	}
+
+	// Single-rune CJK query should be rejected (< min_query_length runes)
+	cjk_req := &QueryRequest{
+		Query: "京",
+	}
+
+	_, _, err = db.Query(ctx, cjk_req, pg_opts)
+
+	if err == nil {
+		t.Fatalf("Expected error for 1-rune query below min_query_length")
+	}
+
+	// Single letter with trailing space must also be rejected
+	padded_req := &QueryRequest{
+		Query: "a ",
+	}
+
+	_, _, err = db.Query(ctx, padded_req, pg_opts)
+
+	if err == nil {
+		t.Fatalf("Expected error for 1-rune query with trailing space")
+	}
+
+	// Page offset overflow must return an error instead of wrapping int64
+	overflow_opts, err := countable.NewCountableOptions()
+
+	if err != nil {
+		t.Fatalf("Failed to create overflow pagination options, %v", err)
+	}
+
+	overflow_opts.PerPage(10)
+	overflow_opts.Pointer(int64(1 << 62))
+
+	_, _, err = db.Query(ctx, &QueryRequest{Query: "San Francisco"}, overflow_opts)
+
+	if err == nil {
+		t.Fatalf("Expected offset overflow error for huge page number")
+	}
+
+	t.Run("fallback label", func(t *testing.T) {
+		root_rec := &Record{
+			Id:        "test:id=1",
+			ParentId:  "test:id=0",
+			Name:      "Atlantis",
+			Placetype: "country",
+			Country:   "XZ",
+			Centroid:  &orb.Point{0, 0},
+			Bounds:    []orb.Bound{{Min: orb.Point{0, 0}, Max: orb.Point{1, 1}}},
+			IsCurrent: "1",
+			Tokens: map[string]map[string][]string{
+				"eng": {"preferred": {"atlantis"}},
+			},
+		}
+
+		err := db.AddRecord(ctx, root_rec)
+
+		if err != nil {
+			t.Fatalf("Failed to add root record, %v", err)
+		}
+
+		err = db.Flush(ctx)
+
+		if err != nil {
+			t.Fatalf("Failed to flush root record, %v", err)
+		}
+
+		rsp, _, err := db.Query(ctx, &QueryRequest{Query: "Atlantis"}, pg_opts)
+
+		if err != nil {
+			t.Fatalf("Failed to query root record, %v", err)
+		}
+
+		if len(rsp) != 1 {
+			t.Fatalf("Expected 1 result, got %d", len(rsp))
+		}
+
+		got_label := rsp[0].Properties.MustString("geocoder:label", "")
+
+		if got_label != "Atlantis" {
+			t.Fatalf("Expected fallback label 'Atlantis', got '%s'", got_label)
+		}
+	})
 }
 
 func TestSQLGeocoderLabels(t *testing.T) {

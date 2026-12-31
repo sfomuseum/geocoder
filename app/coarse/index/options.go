@@ -13,28 +13,46 @@ import (
 	"github.com/sfomuseum/geocoder/coarse"
 	"github.com/sfomuseum/go-embeddings"
 	"github.com/sfomuseum/go-flags/flagset"
-	"github.com/whosonfirst/go-whosonfirst/v4/iterate"
+	"github.com/whosonfirst/go-whosonfirst/v5/iterate"
 )
 
+// Options holds the resolved configuration for running the coarse geocoder indexer.
 type Options struct {
-	Geocoder          coarse.Geocoder
-	Iterator          iterate.Iterator
-	IteratorSources   []string
-	VectorCache       *ristretto.Cache[string, *coarse.VectorEmbeddings]
-	Fresh             bool
-	Prune             bool
-	Offset            int64
-	IndexJuggling     bool
+	// Geocoder is the destination geocoder backend to write indexed records into.
+	Geocoder coarse.Geocoder
+	// Iterator reads records from the configured input sources.
+	Iterator iterate.Iterator
+	// IteratorSources lists the input URIs or paths passed to Iterator.
+	IteratorSources []string
+	// VectorCache optionally caches generated vector embeddings by text and model key.
+	VectorCache *ristretto.Cache[string, *coarse.VectorEmbeddings]
+	// Fresh disables checks for existing or unchanged records before indexing.
+	Fresh bool
+	// Prune removes existing records before re-adding updated versions.
+	Prune bool
+	// Offset skips records before this 1-based document offset.
+	Offset int64
+	// IndexJuggling enables pre-index and post-index schema optimizations.
+	IndexJuggling bool
+	// ExcludeDeprecated skips records marked as deprecated.
 	ExcludeDeprecated bool
+	// ExcludeSuperseded skips records marked as superseded.
 	ExcludeSuperseded bool
-	ExcludeFunky      bool
+	// ExcludeFunky skips records flagged as funky.
+	ExcludeFunky bool
+	// ExcludeNullIsland skips records whose centroid is at latitude 0, longitude 0.
 	ExcludeNullIsland bool
-	Embedder          embeddings.Embedder[float32]
-	EmbeddingsIndex   bool
-	EmbeddingsModel   string
-	Verbose           bool
+	// Embedder generates vector embeddings when EmbeddingsIndex is true.
+	Embedder embeddings.Embedder[float32]
+	// EmbeddingsIndex enables generating and storing vector embeddings for place names.
+	EmbeddingsIndex bool
+	// EmbeddingsModel specifies the model identifier used for generating embeddings.
+	EmbeddingsModel string
+	// Verbose enables debug-level logging.
+	Verbose bool
 }
 
+// OptionsFromFlagSet parses flags and GEOCODER_* environment variables into Options.
 func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error) {
 
 	flagset.Parse(fs)
@@ -55,13 +73,27 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 
 	opts.Geocoder = gc
 
+	close_on_err := true
+
+	defer func() {
+		if close_on_err {
+			gc.Close()
+
+			if opts.VectorCache != nil {
+				opts.VectorCache.Close()
+			}
+		}
+	}()
+
+	resolved_iterator_uri := iterator_uri
+
 	if exclude_deprecated || exclude_superseded || exclude_funky {
 
 		exclude_deprecated_path := "properties.edtf:deprecated=.*"
 		exclude_superseded_path := "properties.wof:superseded_by=.*"
-		exclude_funky_path := "propertiees.mz:is_funky=1"
+		exclude_funky_path := "properties.mz:is_funky=1"
 
-		u, err := url.Parse(iterator_uri)
+		u, err := url.Parse(resolved_iterator_uri)
 
 		if err != nil {
 			return nil, fmt.Errorf("Failed to parse iterator URI, %w", err)
@@ -99,12 +131,12 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 
 		q.Set("exclude_mode", query.QUERYSET_MODE_ANY)
 		u.RawQuery = q.Encode()
-		iterator_uri = u.String()
+		resolved_iterator_uri = u.String()
 
-		slog.Info("Rewrote iterator URI", "uri", iterator_uri)
+		slog.Info("Rewrote iterator URI", "uri", resolved_iterator_uri)
 	}
 
-	iter, err := iterate.NewIterator(ctx, iterator_uri)
+	iter, err := iterate.NewIterator(ctx, resolved_iterator_uri)
 
 	if err != nil {
 		return nil, fmt.Errorf("Failed to create iterator, %w", err)
@@ -154,5 +186,6 @@ func OptionsFromFlagSet(ctx context.Context, fs *flag.FlagSet) (*Options, error)
 	opts.ExcludeNullIsland = exclude_nullisland
 	opts.Verbose = verbose
 
+	close_on_err = false
 	return opts, nil
 }

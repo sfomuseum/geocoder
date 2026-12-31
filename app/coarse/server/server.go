@@ -8,18 +8,20 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/aaronland/go-http-maps/v2"
-	"github.com/aaronland/go-http/v4/server"
+	"github.com/aaronland/go-http/v5/maps"
+	"github.com/aaronland/go-http/v5/server"
 	"github.com/sfomuseum/geocoder/http/api"
 	"github.com/sfomuseum/geocoder/http/www/demo"
 )
 
+// Run parses the default flag set and starts the HTTP server.
 func Run(ctx context.Context) error {
 
 	fs := DefaultFlagSet()
 	return RunWithFlagSet(ctx, fs)
 }
 
+// RunWithFlagSet derives options from fs and starts the HTTP server.
 func RunWithFlagSet(ctx context.Context, fs *flag.FlagSet) error {
 
 	opts, err := OptionsFromFlagSet(ctx, fs)
@@ -31,6 +33,7 @@ func RunWithFlagSet(ctx context.Context, fs *flag.FlagSet) error {
 	return RunWithOptions(ctx, opts)
 }
 
+// RunWithOptions configures routes and serves geocoder API requests (and the optional demo UI).
 func RunWithOptions(ctx context.Context, opts *Options) error {
 
 	if opts.Verbose {

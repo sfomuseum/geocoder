@@ -8,12 +8,19 @@ LDFLAGS=-s -w
 MINIFY=$(shell which minify)
 
 ALLOW_QUERY_EMBEDDINGS=false
+FUZZTIME?=10s
 
 vulnup:
 	go install golang.org/x/vuln/cmd/govulncheck@latest
 
 vuln:
 	govulncheck -show verbose ./...
+
+fuzz:
+	go test -mod $(GOMOD) -fuzz=FuzzPrepareQueryFTS5 -fuzztime=$(FUZZTIME) ./coarse
+	go test -mod $(GOMOD) -fuzz=FuzzNormalizeAndTokenize -fuzztime=$(FUZZTIME) ./placeholder
+	go test -mod $(GOMOD) -fuzz=FuzzStringBoundsToOrbBounds -fuzztime=$(FUZZTIME) .
+	go test -mod $(GOMOD) -fuzz=FuzzParseLangTag -fuzztime=$(FUZZTIME) ./whosonfirst
 
 cli:
 	go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-index cmd/wof-coarse-geocoder-index/main.go
@@ -76,3 +83,9 @@ fixtures-coarse:
 	go run cmd/wof-coarse-geocoder-wof-record/main.go ./fixtures/sfo.geojson > ./fixtures/sfo-coarse.json
 	go run cmd/wof-coarse-geocoder-wof-record/main.go ./fixtures/t3.geojson > ./fixtures/t3-coarse.json
 	go run cmd/wof-coarse-geocoder-wof-record/main.go ./fixtures/us.geojson > ./fixtures/us-coarse.json
+
+bump-http:
+	find . -name '*.go' | xargs perl -i -p -e 's/github.com\/aaronland\/go-http\/$(OLD)/github.com\/aaronland\/go-http\/$(NEW)/g'
+
+bump-wof:
+	find . -name '*.go' | xargs perl -i -p -e 's/github.com\/whosonfirst\/go-whosonfirst\/$(OLD)/github.com\/whosonfirst\/go-whosonfirst\/$(NEW)/g'

@@ -149,8 +149,6 @@ func main() {
 				log.Fatalf("Failed to open TGN %s for reading, %v", fname, err)
 			}
 
-			defer r.Close()
-
 			body, err := io.ReadAll(r)
 
 			r.Close()
@@ -261,8 +259,6 @@ func main() {
 		if err != nil {
 			log.Fatalf("Failed to open TGN %s for reading, %v", fname, err)
 		}
-
-		defer r.Close()
 
 		body, err := io.ReadAll(r)
 
@@ -376,7 +372,7 @@ func main() {
 
 		wof_co := tgn.TgnToWhosOnFirstCountry(name)
 
-		if wof_co == "XY" {
+		if wof_co == "XZ" {
 
 			_, ok := country_map.LoadOrStore(name, true)
 
@@ -436,7 +432,7 @@ func main() {
 
 					wof_co = tgn.TgnToWhosOnFirstCountry(anc_name)
 
-					if wof_co == "XY" {
+					if wof_co == "XZ" {
 						_, ok := country_map.LoadOrStore(anc_name, true)
 
 						if !ok {
@@ -499,7 +495,7 @@ func main() {
 		str_hier := make(map[string]string)
 
 		for k, v := range hier {
-			str_hier[k] = fmt.Sprintf("wof:id=%d", v)
+			str_hier[k] = fmt.Sprintf("tgn:id=%d", v)
 		}
 
 		// Add to database

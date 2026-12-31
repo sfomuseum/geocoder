@@ -3,11 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
-	"github.com/aaronland/go-http/v4/sanitize"
-	"github.com/aaronland/go-http/v4/slog"
+	"github.com/aaronland/go-http/v5/sanitize"
+	"github.com/aaronland/go-http/v5/slog"
 	"github.com/aaronland/go-pagination"
 	"github.com/aaronland/go-pagination/countable"
 	"github.com/paulmach/orb/geojson"
@@ -40,10 +41,22 @@ type CoarseGeocoderHandlerOptions struct {
 	AllowQueryEmbeddings bool
 }
 
+const (
+
+	max_text_body_bytes int64 = 8 << 10
+	max_emb_body_bytes  int64 = 32 << 10
+)
+
 // CoarseGeocoderHandler creates an HTTP handler that exposes the geocoder as a REST API.
 // The handler validates request parameters, performs a query and returns the results in
 // JSON format.
 func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, error) {
+
+	max_body_bytes := max_text_body_bytes
+
+	if opts.AllowQueryEmbeddings {
+		max_body_bytes = max_emb_body_bytes
+	}
 
 	fn := func(rsp http.ResponseWriter, req *http.Request) {
 
@@ -51,6 +64,23 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 
 		if req.Method != http.MethodPost {
 			http.Error(rsp, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		req.Body = http.MaxBytesReader(rsp, req.Body, max_body_bytes)
+
+		err := req.ParseForm()
+
+		if err != nil {
+			var max_bytes_err *http.MaxBytesError
+			if errors.As(err, &max_bytes_err) {
+				logger.Warn("Request body exceeds maximum size", "limit", max_body_bytes)
+				http.Error(rsp, "Request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+
+			logger.Error("Failed to parse form", "error", err)
+			http.Error(rsp, "Invalid request body", http.StatusBadRequest)
 			return
 		}
 
@@ -197,6 +227,7 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 			if err != nil {
 				logger.Error("Failed to parse bounds", "error", err)
 				http.Error(rsp, "Invalid bounds", http.StatusBadRequest)
+				return
 			}
 
 			query_req.Bounds = bounds
@@ -218,7 +249,7 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 
 			if err != nil {
 				logger.Error("Failed to parse date start", "error", err)
-				http.Error(rsp, "Internal server error", http.StatusInternalServerError)
+				http.Error(rsp, "Invalid date range (start)", http.StatusBadRequest)
 				return
 			}
 
@@ -245,7 +276,7 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 
 			if err != nil {
 				logger.Error("Failed to parse date end", "error", err)
-				http.Error(rsp, "Internal server error", http.StatusInternalServerError)
+				http.Error(rsp, "Invalid date range (end)", http.StatusBadRequest)
 				return
 			}
 
@@ -296,6 +327,11 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 			return
 		}
 
+		if page < 0 {
+			http.Error(rsp, "Invalid page number", http.StatusBadRequest)
+			return
+		}
+
 		if page > 0 {
 			pg_opts.Pointer(page)
 		}
@@ -322,6 +358,7 @@ func CoarseGeocoderHandler(opts *CoarseGeocoderHandlerOptions) (http.Handler, er
 		}
 
 		rsp.Header().Set("Content-type", "application/json")
+		rsp.Header().Set("X-Content-Type-Options", "nosniff")
 		enc := json.NewEncoder(rsp)
 
 		err = enc.Encode(api_rsp)
