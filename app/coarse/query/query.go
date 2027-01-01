@@ -71,6 +71,11 @@ func RunWithOptions(ctx context.Context, opts *Options) error {
 	}
 
 	if len(opts.BelongsTo) > 0 {
+		for _, id := range opts.BelongsTo {
+			if !coarse.IsMachineTag(id) {
+				slog.Warn("Using -belongs-to identifier without machine tag syntax", "id", id, "example", "wof:id=85834637")
+			}
+		}
 		req.BelongsTo = opts.BelongsTo
 	}
 

@@ -10,6 +10,8 @@ MINIFY=$(shell which minify)
 ALLOW_QUERY_EMBEDDINGS=false
 FUZZTIME?=10s
 
+TAGS=no_yzma
+
 vulnup:
 	go install golang.org/x/vuln/cmd/govulncheck@latest
 
@@ -23,15 +25,15 @@ fuzz:
 	go test -mod $(GOMOD) -fuzz=FuzzParseLangTag -fuzztime=$(FUZZTIME) ./whosonfirst
 
 cli:
-	go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-index cmd/wof-coarse-geocoder-index/main.go
-	go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-index-tgn cmd/wof-coarse-geocoder-index-tgn/main.go
-	go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-query cmd/wof-coarse-geocoder-query/main.go
-	go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-query-fs cmd/wof-coarse-geocoder-query-fs/main.go
-	go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-server cmd/wof-coarse-geocoder-server/main.go
+	go build -tags $(TAGS) -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-index cmd/wof-coarse-geocoder-index/main.go
+	go build -tags $(TAGS) -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-index-tgn cmd/wof-coarse-geocoder-index-tgn/main.go
+	go build -tags $(TAGS) -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-query cmd/wof-coarse-geocoder-query/main.go
+	go build -tags $(TAGS) -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-query-fs cmd/wof-coarse-geocoder-query-fs/main.go
+	go build -tags $(TAGS) -mod $(GOMOD) -ldflags="$(LDFLAGS)" -o bin/wof-coarse-geocoder-server cmd/wof-coarse-geocoder-server/main.go
 
 wasmjs:
 	GOOS=js GOARCH=wasm \
-		go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -tags wasmjs \
+		go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -tags "$(TAGS),wasmjs" \
 		-o work/geocoder-query.wasm \
 		cmd/wof-coarse-geocoder-query-wasm/main.go
 
@@ -63,12 +65,12 @@ lambda:
 lambda-server-fs:
 	if test -f bootstrap; then rm -f bootstrap; fi
 	if test -f geocoder-server.zip; then rm -f geocoder-server.zip; fi
-	GOARCH=arm64 GOOS=linux go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -tags lambda.norpc -o bootstrap cmd/wof-coarse-geocoder-server-fs/main.go
+	GOARCH=arm64 GOOS=linux go build -mod $(GOMOD) -ldflags="$(LDFLAGS)" -tags "$(TAGS),lambda.norpc" -o bootstrap cmd/wof-coarse-geocoder-server-fs/main.go
 	zip geocoder-server.zip bootstrap
 	rm -f bootstrap
 
 server:
-	go run -mod $(GOMOD) cmd/wof-coarse-geocoder-server/main.go \
+	go run -tags $(TAGS) -mod $(GOMOD) cmd/wof-coarse-geocoder-server/main.go \
 		-demo \
 		-verbose \
 		-allow-query-embeddings=$(ALLOW_QUERY_EMBEDDINGS) \

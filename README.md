@@ -225,6 +225,8 @@ $> ./bin/wof-coarse-geocoder-index \
 
 ### wof-coarse-geocoder-query
 
+For Who's On First ancestors, use the full identifier, for example `-belongs-to 'wof:id=85834637'`. The CLI warns about identifiers without machine tag syntax but passes them through unchanged.
+
 Query a Who's On First (coarse) geocoding database.
 
 ```

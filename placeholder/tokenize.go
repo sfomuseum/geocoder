@@ -17,7 +17,8 @@ func normalizeNFKC(s string) string {
 // Unicode characters**, not escape sequences.
 var majorMinor = regexp.MustCompile(`[\x{0591}-\x{07FF}\x{1100}-\x{11FF}\x{3130}-\x{318F}\x{A960}-\x{A97F}\x{AC00}-\x{D7AF}\x{D7B0}-\x{D7FF}\x{0400}-\x{04FF}]`)
 
-func isASCII(s string) bool {
+// IsASCII reports whether every byte in s is ASCII.
+func IsASCII(s string) bool {
 
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
@@ -46,7 +47,7 @@ func Normalize(input string) string {
 	//      norm.NFKC.String can defer decomposition of adjacent runes
 	//      (e.g. "\xf5ٷ") until a second call. Pure ASCII is already valid
 	//      UTF-8 and NFKC-canonical.
-	if !isASCII(input) {
+	if !IsASCII(input) {
 		input = strings.ToValidUTF8(input, "\uFFFD")
 		input = normalizeNFKC(input)
 	}

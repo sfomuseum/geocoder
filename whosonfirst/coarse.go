@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -179,6 +180,33 @@ func NewCoarseGeocoderRecord(ctx context.Context, opts *NewCoarseGeocoderRecordO
 
 		sort.Strings(lang_tokens)
 		tokens[lang][tag] = lang_tokens
+	}
+
+	indexText := func(text, tag string) {
+		terms := placeholder.Tokenize(text)
+		if len(terms) == 0 {
+			return
+		}
+
+		lang := "und"
+		if placeholder.IsASCII(text) {
+			lang = "eng"
+		}
+
+		if tokens[lang] == nil {
+			tokens[lang] = make(map[string][]string)
+		}
+
+		merged := append(tokens[lang][tag], terms...)
+		sort.Strings(merged)
+		tokens[lang][tag] = slices.Compact(merged)
+	}
+
+	indexText(name, "preferred")
+	label := gjson.GetBytes(opts.Body, properties.PATH_WOF_LABEL)
+	
+	if label.Type == gjson.String {
+		indexText(label.String(), "label")
 	}
 
 	if opts.Embedder != nil {
