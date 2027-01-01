@@ -28,6 +28,11 @@ import (
 // To do: Support wildcard machine tags
 var re_machinetag = regexp.MustCompile(`^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+=[^\s]+$`)
 
+// IsMachineTag reports whether value has the form namespace:predicate=value.
+func IsMachineTag(value string) bool {
+	return re_machinetag.MatchString(value)
+}
+
 var snowflake_node *snowflake.Node
 
 func init() {

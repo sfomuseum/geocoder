@@ -34,7 +34,7 @@ Bulk indexing millions of records is dramatically faster without maintaining sec
 
 Before indexing or querying, text passes through `placeholder.Normalize`:
 
-1. **ASCII fast-path (`isASCII`)**: skips UTF-8 sanitization and NFKC normalization when every byte is `< 0x80`.
+1. **ASCII fast-path (`IsASCII`)**: skips UTF-8 sanitization and NFKC normalization when every byte is `< 0x80`.
 2. **Invalid UTF-8 sanitization**: replaces malformed bytes with `U+FFFD` (`strings.ToValidUTF8`) before NFKC normalization (non-ASCII only).
 3. **NFKC Unicode normalization** (`golang.org/x/text/unicode/norm`, non-ASCII only).
 4. **Punctuation replacement & apostrophe folding**: all Unicode punctuation becomes a space, curly apostrophes (`’`) fold to straight apostrophes (`'`), and straight apostrophes are preserved.
@@ -55,6 +55,7 @@ Diacritics are intentionally preserved in FTS5 (`remove_diacritics 0`), and `_` 
    * Normalizes legacy 2012 EDTF open/unspecified markers via `ensureValidEDTF`.
    * Parses language tags (`ParseLangTag`) with an in-memory `sync.Map` cache, falling back to `_x_` splitting when RFC 5646 parsing fails.
    * Tokenizes and sorts names per `(lang, tag)` so SHA-256 `Record.Hash()` values are deterministic.
+   * Indexes `wof:name` as `preferred` and optional `wof:label` as `label` for full-text search. Each original value independently uses `eng` if entirely ASCII or `und` otherwise. Terms are merged with existing tokens for the same `(lang, tag)` and deduplicated.
    * Converts concordances to `key__value` tokens under `eng` / `concordances`.
    * Prefixes record, parent, and hierarchy IDs with `wof:id=`.
    * If an embedder is configured, generates one embedding per unique name set per `(lang, tag)` using a bounded worker pool (5 workers) and an optional Ristretto cache.
