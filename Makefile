@@ -10,7 +10,7 @@ MINIFY=$(shell which minify)
 ALLOW_QUERY_EMBEDDINGS=false
 FUZZTIME?=10s
 
-TAGS=no_yzma
+TAGS=null
 
 vulnup:
 	go install golang.org/x/vuln/cmd/govulncheck@latest
